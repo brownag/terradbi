@@ -1,5 +1,5 @@
 Package: terradbi
-Title: Read Spatial Vectors from Database Connections
+Title: Read Spatial Vectors and Read and Append GeoPackage Rasters
 Version: 0.0.0.9000
 Authors@R:
     person("Andrew", "Brown", , "brown.andrewg@gmail.com", role = c("aut", "cre"),
@@ -7,6 +7,8 @@ Authors@R:
 Description: Extends 'terra' to read spatial vectors from existing 'DBI'
     connections. Converts query results containing Well-Known Binary
     geometries into spatial vectors with their associated attributes.
+    Reads named raster tables and appends new raster tables in existing
+    GeoPackages through open 'RSQLite' connections.
 License: MIT + file LICENSE
 Imports:
     DBI,
