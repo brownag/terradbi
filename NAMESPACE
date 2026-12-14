@@ -2,7 +2,9 @@
 
 exportMethods(rast)
 exportMethods(vect)
+exportMethods(writeRaster)
 importClassesFrom(DBI,DBIConnection)
 importFrom(methods,setMethod)
 importFrom(terra,rast)
 importFrom(terra,vect)
+importFrom(terra,writeRaster)
