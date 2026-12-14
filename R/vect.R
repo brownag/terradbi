@@ -1,12 +1,13 @@
-#' Read spatial vectors from a DBI query
+#' Read spatial vectors from a DBI connection
 #'
 #' After loading terradbi, call [terra::vect()] with an open database
-#' connection. The query must return a column of standard Well-Known Binary
-#' (WKB) geometries as raw blobs. The remaining columns become attributes
-#' in the order returned by the query. Use `ORDER BY` to specify row order.
-#' The connection remains open.
+#' connection and exactly one of `query` or `layer`. A query must return a
+#' column of standard Well-Known Binary (WKB) geometries as raw blobs. A named
+#' layer uses its registered GeoPackage geometry column. The remaining columns,
+#' including any feature ID, become attributes. Use `ORDER BY` to specify query
+#' row order; named-layer order is unspecified. The connection remains open.
 #'
-#' A zero-row query returns an empty vector with the requested CRS and the
+#' A zero-row result returns an empty vector with the input CRS and the
 #' attribute columns; its geometry type is unknown. Typed empty WKB is kept
 #' as an empty feature when all rows have the same geometry family. SQL `NULL`,
 #' incompatible geometry families, and WKB that terra cannot decode are
@@ -17,10 +18,16 @@
 #' @param geom The exact name of the query result column containing WKB.
 #'   If omitted or `NULL`, the query must return exactly one candidate:
 #'   a blob column or a list column containing raw values and optional `NULL`s.
+#'   For a named layer, `geom` must be omitted, `NULL`, or the registered
+#'   geometry column name.
 #' @param crs The coordinate reference system of the input geometries, as
-#'   accepted by [terra::vect()]. Use `""` for an unknown CRS.
+#'   accepted by [terra::vect()]. Required for queries. For a named layer,
+#'   defaults to the GeoPackage CRS definition, or an unknown CRS if undefined.
+#'   An explicit value overrides metadata; use `""` for an unknown CRS.
+#' @param layer The exact name of a GeoPackage feature layer on an open
+#'   RSQLite connection.
 #'
-#' @returns A `SpatVector` with one feature per query row.
+#' @returns A `SpatVector` with one feature per result row.
 #' @name vect-dbi
 #' @aliases vect,DBIConnection-method
 #' @importClassesFrom DBI DBIConnection
@@ -28,18 +35,40 @@
 #' @importFrom terra vect
 #' @export
 setMethod("vect", signature(x = "DBIConnection"),
-    function(x, query, geom = NULL, crs) {
-        if (missing(query) || !is.character(query) || length(query) != 1L ||
-            is.na(query) || !nzchar(query)) {
+    function(x, query, geom = NULL, crs, layer) {
+        if (missing(query) == missing(layer)) {
+            stop("Supply exactly one of 'query' or 'layer'.", call. = FALSE)
+        }
+        named_layer <- !missing(layer)
+        if (!named_layer && (!is.character(query) || length(query) != 1L ||
+            is.na(query) || !nzchar(query))) {
             stop("Supply a single SQL statement in 'query'.", call. = FALSE)
         }
         if (!is.null(geom) && (!is.character(geom) || length(geom) != 1L ||
             is.na(geom) || !nzchar(geom))) {
             stop("Supply the name of the WKB column in 'geom'.", call. = FALSE)
         }
-        if (missing(crs) || !is.character(crs) || length(crs) != 1L ||
-            is.na(crs)) {
+        if (missing(crs) && !named_layer ||
+            !missing(crs) && (!is.character(crs) || length(crs) != 1L ||
+                is.na(crs))) {
             stop("Supply a coordinate reference system in 'crs'.", call. = FALSE)
+        }
+        if (named_layer) {
+            if (!is.character(layer) || length(layer) != 1L ||
+                is.na(layer) || !nzchar(layer)) {
+                stop("Supply a single GeoPackage feature layer name in 'layer'.",
+                    call. = FALSE)
+            }
+            metadata <- geopackage_layer(x, layer)
+            if (!is.null(geom) && geom != metadata$geom) {
+                stop("'geom' must match the registered geometry column '",
+                    metadata$geom, "'.", call. = FALSE)
+            }
+            geom <- metadata$geom
+            if (missing(crs)) {
+                crs <- metadata$crs
+            }
+            query <- paste("SELECT * FROM", DBI::dbQuoteIdentifier(x, layer))
         }
 
         result <- DBI::dbGetQuery(x, query)
@@ -70,7 +99,7 @@ setMethod("vect", signature(x = "DBIConnection"),
             wkb <- as.list(result[[geometry]])
             # The bulk decoder can silently change the family of later rows.
             rows <- lapply(seq_along(wkb), function(row) {
-                decode_query_geometry(wkb[[row]], geom, row)
+                decode_query_geometry(wkb[[row]], geom, row, named_layer)
             })
             families <- vapply(rows, terra::geomtype, character(1L))
             mismatch <- match(TRUE, families != families[1L], nomatch = 0L)
@@ -93,7 +122,7 @@ setMethod("vect", signature(x = "DBIConnection"),
     }
 )
 
-decode_query_geometry <- function(value, column, row) {
+decode_query_geometry <- function(value, column, row, named_layer) {
     location <- paste0("WKB column '", column, "', result row ", row, ": ")
     if (is.null(value) ||
         (is.atomic(value) && length(value) == 1L && is.na(value))) {
@@ -103,6 +132,9 @@ decode_query_geometry <- function(value, column, row) {
     if (!is.raw(value) || !length(value)) {
         stop(location, "expected a nonempty raw blob containing standard WKB.",
             call. = FALSE)
+    }
+    if (named_layer) {
+        value <- strip_geopackage_header(value, location)
     }
     feature <- tryCatch(terra::vect(list(value), crs = ""), error = function(e) {
         stop(location, "return standard WKB: ", conditionMessage(e), call. = FALSE)

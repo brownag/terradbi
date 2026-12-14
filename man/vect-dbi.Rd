@@ -3,9 +3,9 @@
 \name{vect-dbi}
 \alias{vect-dbi}
 \alias{vect,DBIConnection-method}
-\title{Read spatial vectors from a DBI query}
+\title{Read spatial vectors from a DBI connection}
 \usage{
-\S4method{vect}{DBIConnection}(x, query, geom = NULL, crs)
+\S4method{vect}{DBIConnection}(x, query, geom = NULL, crs, layer)
 }
 \arguments{
 \item{x}{An open \link[DBI:DBIConnection-class]{DBI connection}.}
@@ -14,23 +14,31 @@
 
 \item{geom}{The exact name of the query result column containing WKB.
 If omitted or \code{NULL}, the query must return exactly one candidate:
-a blob column or a list column containing raw values and optional \code{NULL}s.}
+a blob column or a list column containing raw values and optional \code{NULL}s.
+For a named layer, \code{geom} must be omitted, \code{NULL}, or the registered
+geometry column name.}
 
 \item{crs}{The coordinate reference system of the input geometries, as
-accepted by \code{\link[terra:vect]{terra::vect()}}. Use \code{""} for an unknown CRS.}
+accepted by \code{\link[terra:vect]{terra::vect()}}. Required for queries. For a named layer,
+defaults to the GeoPackage CRS definition, or an unknown CRS if undefined.
+An explicit value overrides metadata; use \code{""} for an unknown CRS.}
+
+\item{layer}{The exact name of a GeoPackage feature layer on an open
+RSQLite connection.}
 }
 \value{
-A \code{SpatVector} with one feature per query row.
+A \code{SpatVector} with one feature per result row.
 }
 \description{
 After loading terradbi, call \code{\link[terra:vect]{terra::vect()}} with an open database
-connection. The query must return a column of standard Well-Known Binary
-(WKB) geometries as raw blobs. The remaining columns become attributes
-in the order returned by the query. Use \verb{ORDER BY} to specify row order.
-The connection remains open.
+connection and exactly one of \code{query} or \code{layer}. A query must return a
+column of standard Well-Known Binary (WKB) geometries as raw blobs. A named
+layer uses its registered GeoPackage geometry column. The remaining columns,
+including any feature ID, become attributes. Use \verb{ORDER BY} to specify query
+row order; named-layer order is unspecified. The connection remains open.
 }
 \details{
-A zero-row query returns an empty vector with the requested CRS and the
+A zero-row result returns an empty vector with the input CRS and the
 attribute columns; its geometry type is unknown. Typed empty WKB is kept
 as an empty feature when all rows have the same geometry family. SQL \code{NULL},
 incompatible geometry families, and WKB that terra cannot decode are
