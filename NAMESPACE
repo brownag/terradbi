@@ -2,4 +2,5 @@
 
 exportMethods(vect)
 importClassesFrom(DBI,DBIConnection)
+importFrom(methods,setMethod)
 importFrom(terra,vect)

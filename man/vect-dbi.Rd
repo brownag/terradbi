@@ -5,14 +5,16 @@
 \alias{vect,DBIConnection-method}
 \title{Read spatial vectors from a DBI query}
 \usage{
-\S4method{vect}{DBIConnection}(x, query, geom, crs)
+\S4method{vect}{DBIConnection}(x, query, geom = NULL, crs)
 }
 \arguments{
 \item{x}{An open \link[DBI:DBIConnection-class]{DBI connection}.}
 
 \item{query}{A single SQL query to execute on \code{x}.}
 
-\item{geom}{The name of the query result column containing WKB.}
+\item{geom}{The exact name of the query result column containing WKB.
+If omitted or \code{NULL}, the query must return exactly one candidate:
+a blob column or a list column containing raw values and optional \code{NULL}s.}
 
 \item{crs}{The coordinate reference system of the input geometries, as
 accepted by \code{\link[terra:vect]{terra::vect()}}. Use \code{""} for an unknown CRS.}
@@ -26,4 +28,11 @@ connection. The query must return a column of standard Well-Known Binary
 (WKB) geometries as raw blobs. The remaining columns become attributes
 in the order returned by the query. Use \verb{ORDER BY} to specify row order.
 The connection remains open.
+}
+\details{
+A zero-row query returns an empty vector with the requested CRS and the
+attribute columns; its geometry type is unknown. Typed empty WKB is kept
+as an empty feature when all rows have the same geometry family. SQL \code{NULL},
+incompatible geometry families, and WKB that terra cannot decode are
+rejected. Validation uses terra's decoder, which may accept trailing bytes.
 }
