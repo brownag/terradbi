@@ -22,14 +22,7 @@ setMethod("rast", signature(x = "DBIConnection"),
                 call. = FALSE)
         }
         source_error <- "Use an open RSQLite connection to a file-backed GeoPackage."
-        if (!inherits(x, "SQLiteConnection") || !DBI::dbIsValid(x)) {
-            stop(source_error, call. = FALSE)
-        }
-        databases <- DBI::dbGetQuery(x, "PRAGMA database_list")
-        path <- databases$file[databases$name == "main"]
-        if (length(path) != 1L || !nzchar(path) || !file.exists(path)) {
-            stop(source_error, call. = FALSE)
-        }
+        path <- .geopackage_main_path(x, source_error)
         tables <- DBI::dbGetQuery(x,
             "SELECT name FROM main.sqlite_master WHERE type = 'table'")$name
         if (!all(c("gpkg_contents", "gpkg_spatial_ref_sys") %in% tables)) {

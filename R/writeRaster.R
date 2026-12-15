@@ -73,14 +73,7 @@ setMethod("writeRaster", signature(x = "SpatRaster", filename = "DBIConnection")
                 "'; multiple bands require 'INT1U'.", call. = FALSE)
         }
         source_error <- "Use an open RSQLite connection to an existing file-backed GeoPackage."
-        if (!inherits(filename, "SQLiteConnection") || !DBI::dbIsValid(filename)) {
-            stop(source_error, call. = FALSE)
-        }
-        databases <- DBI::dbGetQuery(filename, "PRAGMA database_list")
-        path <- databases$file[databases$name == "main"]
-        if (length(path) != 1L || !nzchar(path) || !file.exists(path)) {
-            stop(source_error, call. = FALSE)
-        }
+        path <- .geopackage_main_path(filename, source_error)
         colon_path <- path
         if (.Platform$OS.type == "windows") {
             colon_path <- sub("^([A-Za-z]):", "\\1", path)
