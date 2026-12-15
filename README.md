@@ -51,3 +51,27 @@ GDAL accesses the GeoPackage file separately from the DBI connection.
 Finish any open DBI transaction before appending: DBI cannot roll back the
 raster write. The caller owns the DBI connection, and the GeoPackage file
 must remain available while using a file-backed raster returned by terra.
+
+## Datatypes, band counts, and read-back
+
+`writeRaster()` accepts these `datatype` choices without inferring a type:
+
+- `"FLT4S"` (the default), `"INT2S"`, and `"INT2U"` accept only
+  single-band rasters.
+- `"INT1U"` accepts one to four bands. `"INT1U"` values must be
+  representable as Byte integers from 0 to 255; values outside that range
+  are not coerced or adapted.
+
+Unsupported band-count and datatype combinations fail before GDAL is
+called, leaving the GeoPackage unchanged. This matches the verified write
+limits of the installed GDAL GeoPackage raster driver.
+
+There is a read-back caveat for `"INT1U"`: the terra write path does not
+store GDAL's `BAND_COUNT` metadata, so default reads through
+`terra::rast(conn, layer = ...)` open `"INT1U"` tables as four bands. Only
+a four-band `"INT1U"` write round-trips band count, band order, and values
+exactly. One- to three-band `"INT1U"` tiles contain the written values but
+need an explicit GDAL `BAND_COUNT` open option to recover their exact
+bands; the package reader does not expose that option. Use four-band
+`"INT1U"` rasters when exact default round-trip matters, or keep
+single-band rasters as `"FLT4S"`, `"INT2S"`, or `"INT2U"`.

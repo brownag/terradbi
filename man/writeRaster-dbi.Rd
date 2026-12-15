@@ -8,7 +8,9 @@
 \S4method{writeRaster}{SpatRaster,DBIConnection}(x, filename, layer, datatype = "FLT4S")
 }
 \arguments{
-\item{x}{A \code{SpatRaster} containing values.}
+\item{x}{A \code{SpatRaster} containing values. Its band count must satisfy
+the datatype contract: one band for \code{"FLT4S"}, \code{"INT2S"}, and
+\code{"INT2U"}; one to four bands for \code{"INT1U"}.}
 
 \item{filename}{An open RSQLite \link[DBI:DBIConnection-class]{DBI connection}.}
 
@@ -17,7 +19,9 @@ ASCII letters, digits, and underscores. The \code{sqlite_} prefix is reserved
 in any letter case. The table name is stored as supplied.}
 
 \item{datatype}{One of \code{"FLT4S"} (the default), \code{"INT1U"}, \code{"INT2S"} or
-\code{"INT2U"}. Choose a type that can represent the raster's values.}
+\code{"INT2U"}. Choose a type that can represent the raster's values;
+\code{"INT1U"} requires Byte values in 0–255 and is the only datatype that
+accepts multiple bands (up to four). The datatype is never inferred.}
 }
 \value{
 Invisibly, a file-backed \code{SpatRaster} read from the new table.
@@ -34,4 +38,22 @@ participate in DBI transactions and cannot be rolled back through DBI.
 Finish any transaction on \code{filename} before calling this method. The
 caller's connection stays open. The database path must not end in
 whitespace or contain a colon (except in a Windows drive prefix).
+
+The supported input matrix is verified against the installed GDAL
+GeoPackage raster driver. \code{"FLT4S"}, \code{"INT2S"}, and \code{"INT2U"} accept
+only single-band rasters. \code{"INT1U"} accepts one to four bands; five or
+more bands are rejected. Unsupported band-count and datatype
+combinations fail before GDAL is called, so the GeoPackage is left
+unchanged. No datatype inference is performed.
+
+\code{"INT1U"} values must be representable as Byte integers from 0 to 255;
+values outside that range are not coerced or otherwise adapted.
+
+When writing \code{"INT1U"}, the terra write path does not store GDAL's
+\code{BAND_COUNT} metadata. Default reads through \code{terra::rast(conn, layer = ...)} therefore open \code{"INT1U"} tables as four bands: only a four-band
+\code{"INT1U"} write round-trips band count, band order, and values exactly
+through that default reader. One- to three-band \code{"INT1U"} tiles store
+the written values but require an explicit GDAL \code{BAND_COUNT} open
+option to recover their exact band count; this package's reader does
+not expose that option.
 }

@@ -11,13 +11,36 @@
 #' caller's connection stays open. The database path must not end in
 #' whitespace or contain a colon (except in a Windows drive prefix).
 #'
-#' @param x A `SpatRaster` containing values.
+#' The supported input matrix is verified against the installed GDAL
+#' GeoPackage raster driver. `"FLT4S"`, `"INT2S"`, and `"INT2U"` accept
+#' only single-band rasters. `"INT1U"` accepts one to four bands; five or
+#' more bands are rejected. Unsupported band-count and datatype
+#' combinations fail before GDAL is called, so the GeoPackage is left
+#' unchanged. No datatype inference is performed.
+#'
+#' `"INT1U"` values must be representable as Byte integers from 0 to 255;
+#' values outside that range are not coerced or otherwise adapted.
+#'
+#' When writing `"INT1U"`, the terra write path does not store GDAL's
+#' `BAND_COUNT` metadata. Default reads through `terra::rast(conn, layer =
+#' ...)` therefore open `"INT1U"` tables as four bands: only a four-band
+#' `"INT1U"` write round-trips band count, band order, and values exactly
+#' through that default reader. One- to three-band `"INT1U"` tiles store
+#' the written values but require an explicit GDAL `BAND_COUNT` open
+#' option to recover their exact band count; this package's reader does
+#' not expose that option.
+#'
+#' @param x A `SpatRaster` containing values. Its band count must satisfy
+#'   the datatype contract: one band for `"FLT4S"`, `"INT2S"`, and
+#'   `"INT2U"`; one to four bands for `"INT1U"`.
 #' @param filename An open RSQLite [DBI connection][DBI::DBIConnection-class].
 #' @param layer The new table name. Start with an ASCII letter and use only
 #'   ASCII letters, digits, and underscores. The `sqlite_` prefix is reserved
 #'   in any letter case. The table name is stored as supplied.
 #' @param datatype One of `"FLT4S"` (the default), `"INT1U"`, `"INT2S"` or
-#'   `"INT2U"`. Choose a type that can represent the raster's values.
+#'   `"INT2U"`. Choose a type that can represent the raster's values;
+#'   `"INT1U"` requires Byte values in 0–255 and is the only datatype that
+#'   accepts multiple bands (up to four). The datatype is never inferred.
 #'
 #' @returns Invisibly, a file-backed `SpatRaster` read from the new table.
 #' @name writeRaster-dbi
@@ -38,6 +61,16 @@ setMethod("writeRaster", signature(x = "SpatRaster", filename = "DBIConnection")
             !datatype %in% c("FLT4S", "INT1U", "INT2S", "INT2U")) {
             stop("Use one of 'FLT4S', 'INT1U', 'INT2S' or 'INT2U' for 'datatype'.",
                 call. = FALSE)
+        }
+        bands <- terra::nlyr(x)
+        if (datatype == "INT1U") {
+            if (bands < 1L || bands > 4L) {
+                stop("Use 1 to 4 bands for datatype 'INT1U'.",
+                    call. = FALSE)
+            }
+        } else if (bands != 1L) {
+            stop("Use a single-band raster for datatype '", datatype,
+                "'; multiple bands require 'INT1U'.", call. = FALSE)
         }
         source_error <- "Use an open RSQLite connection to an existing file-backed GeoPackage."
         if (!inherits(filename, "SQLiteConnection") || !DBI::dbIsValid(filename)) {
