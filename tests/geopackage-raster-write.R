@@ -92,6 +92,101 @@ if (requireNamespace("RSQLite", quietly = TRUE)) {
         }
         message("GeoPackage raster write assertions passed.")
     })
+
+    local({
+        directory <- tempfile("geopackage append ")
+        dir.create(directory)
+        on.exit(unlink(directory, recursive = TRUE))
+        path <- file.path(directory, "multiband.gpkg")
+
+        seed <- terra::rast(nrows = 2L, ncols = 3L, xmin = 0, xmax = 3,
+            ymin = 0, ymax = 2, crs = "EPSG:4326", vals = seq_len(6L))
+        terra::writeRaster(seed, path, filetype = "GPKG", datatype = "FLT4S",
+            gdal = "RASTER_TABLE=seed")
+
+        conn <- DBI::dbConnect(RSQLite::SQLite(), path)
+        on.exit(DBI::dbDisconnect(conn), add = TRUE)
+
+        make_int1u <- function(bands) {
+            x <- terra::rast(nrows = 2L, ncols = 3L, nlyr = bands,
+                xmin = 0, xmax = 3, ymin = 0, ymax = 2, crs = "EPSG:4326")
+            band <- rep(seq_len(bands), each = 6L)
+            cell <- rep(seq_len(6L), times = bands)
+            terra::values(x) <- as.numeric(band * 40L + cell)
+            x
+        }
+        write_error <- function(expr) {
+            error <- tryCatch(expr, error = identity)
+            stopifnot(inherits(error, "error"))
+            conditionMessage(error)
+        }
+        stored_layers <- function() {
+            DBI::dbGetQuery(conn, paste(
+                "SELECT table_name FROM main.gpkg_contents",
+                "ORDER BY table_name"))$table_name
+        }
+        check_raster <- function(actual, reference) {
+            stopifnot(inherits(actual, "SpatRaster"), !any(terra::inMemory(actual)),
+                identical(terra::nlyr(actual), terra::nlyr(reference)),
+                identical(as.numeric(terra::values(actual)),
+                    as.numeric(terra::values(reference))),
+                identical(as.vector(terra::ext(actual)), as.vector(terra::ext(reference))),
+                terra::same.crs(actual, reference))
+        }
+        check_seed <- function() {
+            check_raster(terra::rast(conn, layer = "seed"), seed)
+            stopifnot(identical(terra::nlyr(terra::rast(conn, layer = "seed")), 1))
+        }
+
+        before <- unname(tools::md5sum(path))
+        check_seed()
+        stopifnot(identical(stored_layers(), "seed"), DBI::dbIsValid(conn))
+
+        rejections <- list(
+            list(attempt = function() terra::writeRaster(make_int1u(4L), conn,
+                    layer = "invaliddefault"),
+                expected = "Use a single-band raster for datatype 'FLT4S'; multiple bands require 'INT1U'."),
+            list(attempt = function() terra::writeRaster(make_int1u(2L), conn,
+                    layer = "invalidint2s", datatype = "INT2S"),
+                expected = "Use a single-band raster for datatype 'INT2S'; multiple bands require 'INT1U'."),
+            list(attempt = function() terra::writeRaster(make_int1u(2L), conn,
+                    layer = "invalidint2u", datatype = "INT2U"),
+                expected = "Use a single-band raster for datatype 'INT2U'; multiple bands require 'INT1U'."),
+            list(attempt = function() terra::writeRaster(make_int1u(5L), conn,
+                    layer = "invalidint1u", datatype = "INT1U"),
+                expected = "Use 1 to 4 bands for datatype 'INT1U'.")
+        )
+        for (rejection in rejections) {
+            stopifnot(identical(write_error(rejection$attempt()),
+                    rejection$expected),
+                identical(unname(tools::md5sum(path)), before),
+                identical(stored_layers(), "seed"),
+                DBI::dbIsValid(conn))
+            check_seed()
+        }
+
+        expected <- make_int1u(4L)
+        layer <- "multiband"
+        written <- terra::writeRaster(expected, conn, layer = layer,
+            datatype = "INT1U")
+        layers <- stored_layers()
+        stopifnot(length(layers) == 2L, layer %in% layers,
+            identical(layers, c(layer, "seed")),
+            identical(unname(tools::md5sum(path)) != before, TRUE),
+            DBI::dbIsValid(conn))
+        check_raster(written, expected)
+        readback <- terra::rast(conn, layer = layer)
+        stopifnot(identical(terra::nlyr(readback), 4))
+        check_raster(readback, expected)
+        for (band in seq_len(4L)) {
+            stopifnot(identical(
+                as.numeric(terra::values(readback[[band]])),
+                as.numeric(terra::values(expected[[band]]))))
+        }
+        check_seed()
+        stopifnot(DBI::dbIsValid(conn))
+        message("GeoPackage raster append and rejection assertions passed.")
+    })
 } else {
     message("Skipping GeoPackage raster write assertions: RSQLite is unavailable.")
 }
