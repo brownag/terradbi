@@ -96,15 +96,15 @@ setMethod("writeRaster", signature(x = "SpatRaster", filename = "DBIConnection")
             stop("The GeoPackage path cannot contain a colon (except a Windows ",
                 "drive prefix) or end in whitespace.", call. = FALSE)
         }
-        application_id <- DBI::dbGetQuery(filename, "PRAGMA main.application_id")[[1L]]
-        tables <- DBI::dbGetQuery(filename,
-            "SELECT name FROM main.sqlite_master WHERE type = 'table'")$name
-        # GPKG and the legacy GP10/GP11 application IDs.
-        if (!application_id %in% c(0x47504b47, 0x47503130, 0x47503131) ||
-            !all(c("gpkg_contents", "gpkg_spatial_ref_sys") %in% tables)) {
-            stop(source_error, call. = FALSE)
-        }
         invisible(.with_geopackage_lock(path, {
+            application_id <- DBI::dbGetQuery(filename, "PRAGMA main.application_id")[[1L]]
+            tables <- DBI::dbGetQuery(filename,
+                "SELECT name FROM main.sqlite_master WHERE type = 'table'")$name
+            # GPKG and the legacy GP10/GP11 application IDs.
+            if (!application_id %in% c(0x47504b47, 0x47503130, 0x47503131) ||
+                !all(c("gpkg_contents", "gpkg_spatial_ref_sys") %in% tables)) {
+                stop(source_error, call. = FALSE)
+            }
             collision <- DBI::dbGetQuery(filename, paste(
                 "SELECT name FROM main.sqlite_master WHERE name = ? COLLATE NOCASE",
                 "UNION ALL",

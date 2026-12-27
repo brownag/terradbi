@@ -70,8 +70,10 @@ if (requireNamespace("RSQLite", quietly = TRUE)) {
             identical(DBI::dbGetQuery(conn, "SELECT id FROM other")$id, 12L),
             DBI::dbIsValid(conn))
 
-        plain <- DBI::dbConnect(RSQLite::SQLite(), file.path(directory, "plain.sqlite"))
+        plain_path <- file.path(directory, "plain.sqlite")
+        plain <- DBI::dbConnect(RSQLite::SQLite(), plain_path)
         on.exit(DBI::dbDisconnect(plain), add = TRUE, after = FALSE)
+        plain_before <- unname(tools::md5sum(plain_path))
         memory <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
         on.exit(DBI::dbDisconnect(memory), add = TRUE, after = FALSE)
         closed <- DBI::dbConnect(RSQLite::SQLite(), path)
@@ -80,6 +82,14 @@ if (requireNamespace("RSQLite", quietly = TRUE)) {
             stopifnot(grepl("file-backed GeoPackage",
                 write_error(terra::writeRaster(expected, invalid, layer = "third"))))
         }
+        stopifnot(
+            identical(unname(tools::md5sum(plain_path)), plain_before),
+            identical(unname(tools::md5sum(path)), unname(before)),
+            !dir.exists(paste0(plain_path, ".terradbi.lock")),
+            !dir.exists(paste0(path, ".terradbi.lock")),
+            length(list.files(directory, pattern = "\\.terradbi\\.lock$",
+                all.files = TRUE)) == 0L
+        )
 
         if (.Platform$OS.type != "windows") {
             colon_path <- file.path(directory, "colon:path.gpkg")
@@ -88,7 +98,10 @@ if (requireNamespace("RSQLite", quietly = TRUE)) {
             on.exit(DBI::dbDisconnect(colon), add = TRUE, after = FALSE)
             stopifnot(grepl("cannot contain a colon",
                 write_error(terra::writeRaster(expected, colon, layer = "third"))),
-                identical(unname(tools::md5sum(colon_path)), unname(before)))
+                identical(unname(tools::md5sum(colon_path)), unname(before)),
+                !dir.exists(paste0(colon_path, ".terradbi.lock")),
+                length(list.files(directory, pattern = "\\.terradbi\\.lock$",
+                    all.files = TRUE)) == 0L)
         }
         message("GeoPackage raster write assertions passed.")
     })
