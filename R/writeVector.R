@@ -1,18 +1,20 @@
-#' Append or replace a named GeoPackage vector layer through a DBI connection
+#' Append or replace a named vector layer through a DBI connection
 #'
 #' After loading terradbi, call [terra::writeVector()] with a `SpatVector` and
-#' an open RSQLite connection to an existing, file-backed GeoPackage. By default
-#' (`overwrite = FALSE`), the method appends a new feature layer and rejects
-#' collisions, including names that differ from an existing SQLite object only
-#' in ASCII letter case. When `overwrite = TRUE`, it replaces the named layer
-#' while preserving all other layers in the GeoPackage.
+#' either an open RSQLite connection to an existing, file-backed GeoPackage or
+#' an open DuckDB connection with the `spatial` extension available. By default
+#' (`overwrite = FALSE`), the method creates a new feature layer and rejects
+#' collisions (including GeoPackage names that differ from an existing SQLite
+#' object only in ASCII letter case). When `overwrite = TRUE`, it replaces the
+#' named layer while preserving all other layers in the database.
 #'
-#' GDAL writes through a separate file connection. The write does not
-#' participate in DBI transactions and cannot be rolled back through DBI; any
-#' partial changes from a failed or interrupted GDAL write are not undone by
-#' DBI. Finish any transaction on `filename` before calling this method. The
-#' caller's connection stays open. The database path must not end in
-#' whitespace or contain a colon (except in a Windows drive prefix).
+#' For GeoPackage (`RSQLite`) connections, GDAL writes through a separate file
+#' connection. The write does not participate in DBI transactions and cannot be
+#' rolled back through DBI; any partial changes from a failed or interrupted
+#' GDAL write are not undone by DBI. Finish any transaction on `filename`
+#' before calling this method. The caller's connection stays open. The database
+#' path must not end in whitespace or contain a colon (except in a Windows
+#' drive prefix).
 #'
 #' Concurrent `terradbi` writes to the same GeoPackage file are serialized with
 #' an advisory directory lock (`<path>.terradbi.lock`, 5-second timeout) around
@@ -23,24 +25,37 @@
 #' not coordinated by this advisory lock and surface GeoPackage lock/busy
 #' errors if they hold a SQLite write lock.
 #'
-#' @param x A `SpatVector` to write.
-#' @param filename An open RSQLite [DBI connection][DBI::DBIConnection-class].
-#' @param layer The target feature layer name. Start with an ASCII letter and
-#'   use only ASCII letters, digits, and underscores. The `sqlite_` prefix is
-#'   reserved in any letter case. The table name is stored as supplied.
-#' @param overwrite Logical flag (`FALSE` by default). When `FALSE`, existing
-#'   SQLite objects or GeoPackage layers matching `layer` (case-insensitively)
-#'   are rejected. When `TRUE`, replaces the named layer while preserving other
-#'   layers.
+#' For DuckDB connections, `terradbi` loads the `spatial` extension, stages
+#' WKB geometries and attributes into a temporary table via
+#' [DBI::dbWriteTable()], materializes the target table using
+#' `ST_GeomFromWKB()`, and drops the temporary staging table on exit.
 #'
-#' @returns Invisibly, a `SpatVector` read back from the written layer via
-#'   `terra::vect(filename, layer = layer)`.
+#' @param x A `SpatVector` to write.
+#' @param filename An open [DBI connection][DBI::DBIConnection-class] (either
+#'   an RSQLite GeoPackage connection or a DuckDB connection).
+#' @param layer The target feature layer name. For GeoPackage connections, start
+#'   with an ASCII letter and use only ASCII letters, digits, and underscores
+#'   (avoiding the `sqlite_` prefix in any letter case). For DuckDB connections,
+#'   supply `"table"` or `"schema.table"`.
+#' @param overwrite Logical flag (`FALSE` by default). When `FALSE`, existing
+#'   layers (and existing SQLite objects matching `layer` case-insensitively on
+#'   GeoPackage) are rejected. When `TRUE`, replaces the named layer while
+#'   preserving other layers.
+#'
+#' @returns Invisibly, a `SpatVector` read back from the written layer.
 #' @name writeVector-dbi
 #' @aliases writeVector,SpatVector,DBIConnection-method
 #' @importFrom terra writeVector
 #' @export
 setMethod("writeVector", signature(x = "SpatVector", filename = "DBIConnection"),
     function(x, filename, layer, overwrite = FALSE) {
+        if (inherits(filename, "duckdb_connection")) {
+            if (missing(layer)) {
+                stop("Supply a single layer name as 'table' or 'schema.table'.",
+                    call. = FALSE)
+            }
+            return(.write_vector_duckdb(x, filename, layer, overwrite))
+        }
         if (missing(layer) || !is.character(layer) || length(layer) != 1L ||
             is.na(layer) || !grepl("\\A[A-Za-z][A-Za-z0-9_]*\\z", layer,
                 perl = TRUE, useBytes = TRUE) ||
@@ -115,3 +130,80 @@ setMethod("writeVector", signature(x = "SpatVector", filename = "DBIConnection")
         }))
     }
 )
+
+.unique_col_name <- function(base, existing) {
+    if (!(base %in% existing)) {
+        return(base)
+    }
+    i <- 1L
+    repeat {
+        candidate <- paste0(base, "_", i)
+        if (!(candidate %in% existing)) {
+            return(candidate)
+        }
+        i <- i + 1L
+    }
+}
+
+.write_vector_duckdb <- function(x, filename, layer, overwrite = FALSE) {
+    parsed <- .parse_layer_name(layer)
+    if (!is.logical(overwrite) || length(overwrite) != 1L || is.na(overwrite)) {
+        stop("Supply TRUE or FALSE for 'overwrite'.", call. = FALSE)
+    }
+    duckdb_ensure_spatial(filename)
+
+    table_ref <- if (is.null(parsed$schema)) {
+        parsed$table
+    } else {
+        DBI::Id(schema = parsed$schema, table = parsed$table)
+    }
+    if (!overwrite && suppressMessages(DBI::dbExistsTable(filename, table_ref))) {
+        stop("DuckDB layer '", layer, "' already exists.", call. = FALSE)
+    }
+
+    wkb <- terra::geom(x, wkb = TRUE)
+    attrs <- terra::values(x)
+    attr_names <- names(attrs)
+    wkb_col <- .unique_col_name("__terradbi_wkb__", attr_names)
+    geom_col <- .unique_col_name("geom", attr_names)
+
+    if (ncol(attrs) == 0L) {
+        staging_df <- data.frame(wkb = I(wkb), stringsAsFactors = FALSE)
+        names(staging_df) <- wkb_col
+    } else {
+        staging_df <- attrs
+        staging_df[[wkb_col]] <- I(wkb)
+    }
+
+    staging_table <- basename(tempfile("terradbi_wkb_"))
+    qstaging <- as.character(DBI::dbQuoteIdentifier(filename, staging_table))
+    on.exit(
+        try(DBI::dbExecute(filename, paste("DROP TABLE IF EXISTS", qstaging)),
+            silent = TRUE),
+        add = TRUE
+    )
+    DBI::dbWriteTable(filename, staging_table, staging_df, temporary = TRUE)
+
+    qwkb <- as.character(DBI::dbQuoteIdentifier(filename, wkb_col))
+    qgeom <- as.character(DBI::dbQuoteIdentifier(filename, geom_col))
+    geom_select <- paste0("ST_GeomFromWKB(CAST(", qwkb, " AS BLOB)) AS ", qgeom)
+    attr_select <- if (length(attr_names) > 0L) {
+        vapply(attr_names, function(col) {
+            as.character(DBI::dbQuoteIdentifier(filename, col))
+        }, character(1L), USE.NAMES = FALSE)
+    } else {
+        character()
+    }
+    create_kw <- if (overwrite) "CREATE OR REPLACE TABLE" else "CREATE TABLE"
+    target_ref <- .quote_layer_ref(filename, parsed)
+    sql <- paste(
+        create_kw, target_ref, "AS SELECT",
+        paste(c(attr_select, geom_select), collapse = ", "),
+        "FROM", qstaging
+    )
+    DBI::dbExecute(filename, sql)
+
+    meta <- duckdb_layer(filename, layer, geom = geom_col)
+    invisible(terra::vect(filename, query = meta$query, geom = meta$geom,
+        crs = meta$crs))
+}
