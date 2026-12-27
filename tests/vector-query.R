@@ -102,6 +102,59 @@ if (requireNamespace("RSQLite", quietly = TRUE)) {
             identical(DBI::dbGetQuery(conn, "SELECT COUNT(*) AS n FROM features")$n,
                 7L)
         )
+
+        point_wkb_be <- function(x, y) {
+            c(as.raw(c(0, 0, 0, 0, 1)),
+              writeBin(c(x, y), raw(), size = 8L, endian = "big"))
+        }
+        multipoint_wkb <- function(coords) {
+            pts <- unlist(lapply(coords, function(xy) point_wkb(xy[1L], xy[2L])),
+                use.names = FALSE)
+            c(as.raw(c(1, 4, 0, 0, 0)),
+              writeBin(length(coords), raw(), size = 4L, endian = "little"), pts)
+        }
+        truncated_point_wkb <- as.raw(c(1, 1, 0, 0, 0, 0, 0, 0))
+
+        DBI::dbExecute(conn,
+            "CREATE TEMP TABLE bulk_features (id INTEGER, label TEXT, shape BLOB)")
+        DBI::dbExecute(conn, "INSERT INTO bulk_features VALUES (?, ?, ?)",
+            params = list(1:5, c("le", "be", "mp", "empty", "bad_payload"),
+                list(point_wkb(1, 2), point_wkb_be(3, 4),
+                    multipoint_wkb(list(c(5, 6), c(7, 8))),
+                    point_wkb(NaN, NaN), truncated_point_wkb)))
+
+        mixed_pts <- read_query(
+            "SELECT id, label, shape FROM bulk_features WHERE id <= 4 ORDER BY id")
+        mixed_wkt <- terra::geom(mixed_pts, wkt = TRUE)
+        stopifnot(
+            nrow(mixed_pts) == 4L,
+            identical(terra::geomtype(mixed_pts), "points"),
+            identical(mixed_wkt[1:3], c("POINT (1 2)", "POINT (3 4)",
+                "MULTIPOINT ((5 6), (7 8))")),
+            grepl("EMPTY$", mixed_wkt[4L]),
+            identical(mixed_pts$id, 1:4),
+            grepl("row 2: return standard WKB", query_error(
+                "SELECT shape FROM bulk_features WHERE id IN (1, 5) ORDER BY id")),
+            grepl("row 3: return standard WKB", query_error(paste(
+                "SELECT shape FROM features WHERE id IN (1, 7)",
+                "UNION ALL SELECT shape FROM bulk_features WHERE id = 5")))
+        )
+
+        n_bulk <- 200L
+        bulk_ids <- seq_len(n_bulk)
+        DBI::dbExecute(conn,
+            "CREATE TEMP TABLE many_points (id INTEGER, shape BLOB)")
+        DBI::dbExecute(conn, "INSERT INTO many_points VALUES (?, ?)",
+            params = list(bulk_ids, lapply(bulk_ids, function(i) {
+                point_wkb(as.double(i), as.double(i) * 2.0)
+            })))
+        many <- read_query("SELECT id, shape FROM many_points ORDER BY id")
+        stopifnot(
+            nrow(many) == n_bulk,
+            identical(many$id, bulk_ids),
+            identical(unname(terra::crds(many)),
+                cbind(as.double(bulk_ids), as.double(bulk_ids) * 2.0))
+        )
     })
 } else {
     message("Skipping SQLite query assertions: RSQLite is unavailable.")

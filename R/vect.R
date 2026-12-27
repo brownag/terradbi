@@ -97,18 +97,7 @@ setMethod("vect", signature(x = "DBIConnection"),
         features <- terra::vect()
         if (nrow(result) > 0L) {
             wkb <- as.list(result[[geometry]])
-            # The bulk decoder can silently change the family of later rows.
-            rows <- lapply(seq_along(wkb), function(row) {
-                decode_query_geometry(wkb[[row]], geom, row, named_layer)
-            })
-            families <- vapply(rows, terra::geomtype, character(1L))
-            mismatch <- match(TRUE, families != families[1L], nomatch = 0L)
-            if (mismatch > 0L) {
-                stop("WKB column '", geom, "', result row ", mismatch,
-                    " has a different geometry family from row 1. ",
-                    "Query one geometry family at a time.", call. = FALSE)
-            }
-            features <- do.call(rbind, rows)
+            features <- decode_query_geometries(wkb, geom, named_layer)
         }
         if (nrow(features) != nrow(result)) {
             stop("WKB conversion did not produce one feature per query row.",
@@ -121,6 +110,99 @@ setMethod("vect", signature(x = "DBIConnection"),
         features
     }
 )
+
+decode_query_geometries <- function(wkb, column, named_layer) {
+    is_raw <- vapply(wkb, is.raw, logical(1L))
+    lens <- lengths(wkb)
+    if (all(is_raw & lens > 0L)) {
+        payloads <- if (named_layer) {
+            strip_geopackage_headers(wkb, lens)
+        } else {
+            wkb
+        }
+        if (!is.null(payloads)) {
+            families <- wkb_header_families(payloads)
+            # Validate single geometry family up front because terra::vect(list)
+            # silently coerces later rows of a different family to row 1's type.
+            if (!is.null(families) && all(families == families[1L])) {
+                features <- tryCatch(terra::vect(payloads, crs = ""),
+                    error = function(e) NULL)
+                if (!is.null(features) && nrow(features) == length(payloads)) {
+                    return(features)
+                }
+            }
+        }
+    }
+
+    rows <- lapply(seq_along(wkb), function(row) {
+        decode_query_geometry(wkb[[row]], column, row, named_layer)
+    })
+    families <- vapply(rows, terra::geomtype, character(1L))
+    mismatch <- match(TRUE, families != families[1L], nomatch = 0L)
+    if (mismatch > 0L) {
+        stop("WKB column '", column, "', result row ", mismatch,
+            " has a different geometry family from row 1. ",
+            "Query one geometry family at a time.", call. = FALSE)
+    }
+    do.call(rbind, rows)
+}
+
+strip_geopackage_headers <- function(wkb, lens) {
+    if (any(lens < 8L)) {
+        return(NULL)
+    }
+    hdr <- vapply(wkb, `[`, raw(8L), 1:8)
+    flags <- as.integer(hdr[4L, ])
+    envelope <- bitwAnd(bitwShiftR(flags, 1L), 7L)
+    envelope_bytes <- c(0L, 32L, 48L, 48L, 64L)
+    offsets <- 8L + envelope_bytes[pmin(envelope, 4L) + 1L]
+    ok <- hdr[1L, ] == as.raw(0x47L) &
+        hdr[2L, ] == as.raw(0x50L) &
+        hdr[3L, ] == as.raw(0L) &
+        bitwAnd(flags, 224L) == 0L &
+        envelope < length(envelope_bytes) &
+        lens >= offsets + 5L
+    if (!all(ok)) {
+        return(NULL)
+    }
+    lapply(seq_along(wkb), function(i) {
+        wkb[[i]][seq.int(offsets[i] + 1L, lens[i])]
+    })
+}
+
+wkb_header_families <- function(wkb) {
+    lens <- lengths(wkb)
+    if (any(lens < 5L)) {
+        return(NULL)
+    }
+    hdr <- vapply(wkb, `[`, raw(5L), 1:5)
+    m <- matrix(as.integer(hdr), nrow = 5L)
+    bo <- m[1L, ]
+    is_le <- bo == 1L
+    is_be <- bo == 0L
+    if (!all(is_le | is_be)) {
+        return(NULL)
+    }
+    n <- length(wkb)
+    b5 <- integer(n)
+    lo <- integer(n)
+    if (any(is_le)) {
+        b5[is_le] <- m[5L, is_le]
+        lo[is_le] <- m[2L, is_le] + 256L * m[3L, is_le] + 65536L * m[4L, is_le]
+    }
+    if (any(is_be)) {
+        b5[is_be] <- m[2L, is_be]
+        lo[is_be] <- m[5L, is_be] + 256L * m[4L, is_be] + 65536L * m[3L, is_be]
+    }
+    ewkb_zm <- b5 == 0x80L | b5 == 0x40L | b5 == 0xC0L
+    iso_ok <- b5 == 0L & lo >= 1L & lo <= 3006L &
+        (lo %% 1000L) >= 1L & (lo %% 1000L) <= 6L
+    ewkb_ok <- ewkb_zm & lo >= 1L & lo <= 6L
+    if (!all(iso_ok | ewkb_ok)) {
+        return(NULL)
+    }
+    c(1L, 2L, 3L, 1L, 2L, 3L)[lo %% 1000L]
+}
 
 decode_query_geometry <- function(value, column, row, named_layer) {
     location <- paste0("WKB column '", column, "', result row ", row, ": ")
