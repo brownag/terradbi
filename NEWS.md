@@ -1,4 +1,4 @@
-# terradbi 0.0.0.9000
+# terradbi 0.1.0
 
 * Added `terra::vect()` methods for `DBIConnection` supporting SQL `query`
   execution and named GeoPackage `layer` reads, with fast bulk Well-Known
