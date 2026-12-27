@@ -267,6 +267,206 @@ if (requireNamespace("RSQLite", quietly = TRUE)) {
         }
         message("GeoPackage 0-tile write rejection assertions passed.")
     })
+
+    local({
+        write_error <- function(expr) {
+            error <- tryCatch(expr, error = identity)
+            stopifnot(inherits(error, "error"))
+            conditionMessage(error)
+        }
+
+        directory <- tempfile("geopackage-lock-race-")
+        dir.create(directory)
+        on.exit(unlink(directory, recursive = TRUE))
+        path <- file.path(directory, "race.gpkg")
+        lock_dir <- paste0(path, ".terradbi.lock")
+
+        seed <- terra::rast(nrows = 2L, ncols = 3L, xmin = 0, xmax = 3,
+            ymin = 0, ymax = 2, crs = "EPSG:4326", vals = seq_len(6L))
+        terra::writeRaster(seed, path, filetype = "GPKG", datatype = "FLT4S",
+            gdal = "RASTER_TABLE=seed")
+
+        # Residual GDAL lock error surfaced with package-level message and lock cleanup
+        conn <- DBI::dbConnect(RSQLite::SQLite(), path)
+        on.exit(DBI::dbDisconnect(conn), add = TRUE, after = FALSE)
+        rscript_bin <- file.path(R.home("bin"), "Rscript")
+        lib_expr <- paste(deparse(.libPaths()), collapse = "")
+        holder_script <- file.path(directory, "holder.R")
+        holder_ready <- file.path(directory, "holder_ready")
+        holder_stop <- file.path(directory, "holder_stop")
+        holder_done <- file.path(directory, "holder_done")
+        writeLines(c(
+            "args <- commandArgs(trailingOnly = TRUE)",
+            paste0(".libPaths(", lib_expr, ")"),
+            "holder <- DBI::dbConnect(RSQLite::SQLite(), args[[1L]])",
+            "on.exit(DBI::dbDisconnect(holder), add = TRUE)",
+            "invisible(DBI::dbExecute(holder, 'BEGIN IMMEDIATE'))",
+            "on.exit(try(DBI::dbExecute(holder, 'ROLLBACK'), silent = TRUE), add = TRUE)",
+            "writeLines('ready', args[[2L]])",
+            "deadline <- proc.time()[['elapsed']] + 10",
+            "while (!file.exists(args[[3L]]) && proc.time()[['elapsed']] < deadline) {",
+            "    Sys.sleep(0.01)",
+            "}",
+            "writeLines('done', args[[4L]])"
+        ), holder_script)
+        on.exit(try(writeLines("stop", holder_stop), silent = TRUE),
+            add = TRUE, after = FALSE)
+        system2(rscript_bin, c(
+            "--vanilla", shQuote(holder_script),
+            shQuote(path), shQuote(holder_ready),
+            shQuote(holder_stop), shQuote(holder_done)
+        ), wait = FALSE)
+        holder_deadline <- proc.time()[["elapsed"]] + 10
+        while (!file.exists(holder_ready)) {
+            if (proc.time()[["elapsed"]] >= holder_deadline) {
+                stop("Timed out waiting for SQLite lock holder.", call. = FALSE)
+            }
+            Sys.sleep(0.01)
+        }
+        lock_err <- tryCatch(
+            suppressWarnings(write_error(
+                terra::writeRaster(seed, conn, layer = "locked_write")
+            )),
+            finally = {
+                writeLines("stop", holder_stop)
+                done_wait <- proc.time()[["elapsed"]] + 5
+                while (!file.exists(holder_done) &&
+                    proc.time()[["elapsed"]] < done_wait) {
+                    Sys.sleep(0.01)
+                }
+            }
+        )
+        stopifnot(
+            grepl("GeoPackage database is locked", lock_err, fixed = TRUE),
+            !dir.exists(lock_dir),
+            identical(
+                DBI::dbGetQuery(conn,
+                    "SELECT table_name FROM main.gpkg_contents ORDER BY table_name")$table_name,
+                "seed"
+            ),
+            identical(as.numeric(terra::values(terra::rast(conn, layer = "seed"))),
+                as.numeric(terra::values(seed))),
+            DBI::dbIsValid(conn)
+        )
+
+        # Synchronized two-process concurrent write race
+        worker_script <- file.path(directory, "worker.R")
+        go_file <- file.path(directory, "go")
+        ready_files <- file.path(directory, c("ready_1", "ready_2"))
+        result_files <- file.path(directory, c("result_1.rds", "result_2.rds"))
+
+        writeLines(c(
+            "args <- commandArgs(trailingOnly = TRUE)",
+            "db_path <- args[[1L]]",
+            "ready_path <- args[[2L]]",
+            "go_path <- args[[3L]]",
+            "out_path <- args[[4L]]",
+            "offset <- as.integer(args[[5L]])",
+            paste0(".libPaths(", lib_expr, ")"),
+            "library(terradbi)",
+            "conn <- DBI::dbConnect(RSQLite::SQLite(), db_path)",
+            "on.exit(DBI::dbDisconnect(conn), add = TRUE)",
+            "x <- terra::rast(nrows = 2L, ncols = 3L, nlyr = 2L,",
+            "    xmin = 0, xmax = 3, ymin = 0, ymax = 2, crs = 'EPSG:4326')",
+            "terra::values(x) <- as.numeric(offset + seq_len(12L))",
+            "writeLines('ready', ready_path)",
+            "deadline <- proc.time()[['elapsed']] + 10",
+            "while (!file.exists(go_path)) {",
+            "    if (proc.time()[['elapsed']] >= deadline) {",
+            "        stop('Timed out waiting for go signal', call. = FALSE)",
+            "    }",
+            "    Sys.sleep(0.01)",
+            "}",
+            "res <- tryCatch({",
+            "    r <- terra::writeRaster(x, conn, layer = 'raced_layer', datatype = 'INT1U')",
+            "    list(status = 'ok', offset = offset, values = as.numeric(terra::values(r)))",
+            "}, error = function(e) {",
+            "    list(status = 'error', offset = offset, message = conditionMessage(e))",
+            "})",
+            "tmp_out <- paste0(out_path, '.tmp')",
+            "saveRDS(res, tmp_out)",
+            "stopifnot(file.rename(tmp_out, out_path))"
+        ), worker_script)
+
+        offsets <- c(10L, 100L)
+        for (i in seq_along(offsets)) {
+            system2(rscript_bin, c(
+                "--vanilla", shQuote(worker_script),
+                shQuote(path), shQuote(ready_files[[i]]),
+                shQuote(go_file), shQuote(result_files[[i]]),
+                as.character(offsets[[i]])
+            ), wait = FALSE)
+        }
+
+        ready_deadline <- proc.time()[["elapsed"]] + 10
+        while (!all(file.exists(ready_files))) {
+            if (proc.time()[["elapsed"]] >= ready_deadline) {
+                stop("Timed out waiting for race workers to become ready.", call. = FALSE)
+            }
+            Sys.sleep(0.01)
+        }
+
+        writeLines("go", go_file)
+
+        done_deadline <- proc.time()[["elapsed"]] + 15
+        while (!all(file.exists(result_files))) {
+            if (proc.time()[["elapsed"]] >= done_deadline) {
+                stop("Timed out waiting for race workers to finish.", call. = FALSE)
+            }
+            Sys.sleep(0.02)
+        }
+
+        outcomes <- lapply(result_files, readRDS)
+        statuses <- vapply(outcomes, `[[`, character(1L), "status")
+        stopifnot(
+            length(statuses) == 2L,
+            sum(statuses == "ok") == 1L,
+            sum(statuses == "error") == 1L
+        )
+        winner <- outcomes[[which(statuses == "ok")]]
+        loser <- outcomes[[which(statuses == "error")]]
+        stopifnot(
+            grepl(
+                "already exists|Timed out waiting for GeoPackage lock|GeoPackage database is locked",
+                loser$message
+            ),
+            !dir.exists(lock_dir),
+            length(list.files(directory, pattern = "\\.terradbi\\.lock$",
+                all.files = TRUE)) == 0L
+        )
+
+        expected_winner <- terra::rast(nrows = 2L, ncols = 3L, nlyr = 2L,
+            xmin = 0, xmax = 3, ymin = 0, ymax = 2, crs = "EPSG:4326")
+        terra::values(expected_winner) <- as.numeric(winner$offset + seq_len(12L))
+        stopifnot(identical(winner$values, as.numeric(terra::values(expected_winner))))
+
+        readback <- terra::rast(conn, layer = "raced_layer")
+        stopifnot(
+            identical(
+                DBI::dbGetQuery(conn,
+                    "SELECT table_name FROM main.gpkg_contents ORDER BY table_name")$table_name,
+                c("raced_layer", "seed")
+            ),
+            identical(terra::nlyr(readback), 2),
+            identical(terra::datatype(readback), c("INT1U", "INT1U")),
+            identical(as.numeric(terra::values(readback)),
+                as.numeric(terra::values(expected_winner))),
+            identical(as.vector(terra::ext(readback)),
+                as.vector(terra::ext(expected_winner))),
+            terra::same.crs(readback, expected_winner),
+            identical(as.numeric(terra::values(terra::rast(conn, layer = "seed"))),
+                as.numeric(terra::values(seed))),
+            DBI::dbIsValid(conn)
+        )
+        meta_rows <- DBI::dbGetQuery(conn, paste(
+            "SELECT r.table_name FROM main.gpkg_metadata_reference r",
+            "JOIN main.gpkg_metadata m ON r.md_file_id = m.id",
+            "WHERE r.table_name = 'raced_layer'",
+            "AND m.md_standard_uri = 'http://gdal.org'",
+            "AND m.metadata LIKE '%key=\"BAND_COUNT\"%'"))
+        stopifnot(nrow(meta_rows) == 1L)
+        message("GeoPackage concurrent write race assertions passed.")
+    })
 } else {
     message("Skipping GeoPackage raster write assertions: RSQLite is unavailable.")
 }

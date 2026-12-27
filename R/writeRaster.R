@@ -89,22 +89,46 @@ setMethod("writeRaster", signature(x = "SpatRaster", filename = "DBIConnection")
             !all(c("gpkg_contents", "gpkg_spatial_ref_sys") %in% tables)) {
             stop(source_error, call. = FALSE)
         }
-        collision <- DBI::dbGetQuery(filename, paste(
-            "SELECT name FROM main.sqlite_master WHERE name = ? COLLATE NOCASE",
-            "UNION ALL",
-            "SELECT table_name FROM main.gpkg_contents WHERE table_name = ? COLLATE NOCASE"),
-            params = list(layer, layer))
-        if (nrow(collision)) {
-            stop("A GeoPackage object named '", layer, "' already exists.", call. = FALSE)
-        }
+        invisible(.with_geopackage_lock(path, {
+            collision <- DBI::dbGetQuery(filename, paste(
+                "SELECT name FROM main.sqlite_master WHERE name = ? COLLATE NOCASE",
+                "UNION ALL",
+                "SELECT table_name FROM main.gpkg_contents WHERE table_name = ? COLLATE NOCASE"),
+                params = list(layer, layer))
+            if (nrow(collision)) {
+                stop("A GeoPackage object named '", layer, "' already exists.",
+                    call. = FALSE)
+            }
 
-        terra::writeRaster(x, path, overwrite = FALSE, filetype = "GPKG",
-            datatype = datatype,
-            gdal = c(paste0("RASTER_TABLE=", layer), "APPEND_SUBDATASET=YES"))
-        .geopackage_require_tiles(filename, layer)
-        if (datatype == "INT1U" && bands %in% 1L:3L) {
-            .geopackage_set_band_count(filename, layer, bands)
-        }
-        invisible(terra::rast(filename, layer = layer))
+            gdal_warnings <- character()
+            tryCatch(
+                withCallingHandlers(
+                    terra::writeRaster(x, path, overwrite = FALSE, filetype = "GPKG",
+                        datatype = datatype,
+                        gdal = c(paste0("RASTER_TABLE=", layer), "APPEND_SUBDATASET=YES")),
+                    warning = function(w) {
+                        gdal_warnings <<- c(gdal_warnings, conditionMessage(w))
+                    }
+                ),
+                error = function(e) {
+                    details <- paste(c(conditionMessage(e), gdal_warnings), collapse = "; ")
+                    if (grepl("already exists|exists", details, ignore.case = TRUE)) {
+                        stop("A GeoPackage object named '", layer,
+                            "' already exists (", details, ").", call. = FALSE)
+                    }
+                    if (grepl("lock|busy", details, ignore.case = TRUE)) {
+                        stop("GeoPackage database is locked while writing layer '",
+                            layer, "': ", details, call. = FALSE)
+                    }
+                    stop("Failed to write GeoPackage raster layer '", layer,
+                        "': ", details, call. = FALSE)
+                }
+            )
+            .geopackage_require_tiles(filename, layer)
+            if (datatype == "INT1U" && bands %in% 1L:3L) {
+                .geopackage_set_band_count(filename, layer, bands)
+            }
+            terra::rast(filename, layer = layer)
+        }))
     }
 )
