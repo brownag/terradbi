@@ -2,9 +2,10 @@
 
 terradbi connects terra's spatial API to open DBI connections. It reads
 vectors from SQL queries returning Well-Known Binary (raw or hex-encoded
-WKB/EWKB) geometries or named GeoPackage feature layers, appends or replaces
-named GeoPackage vector layers, and reads or appends named raster tables and
-query-backed raster BLOBs.
+WKB/EWKB) geometries or named layers on GeoPackage (`RSQLite`), DuckDB
+(`spatial`), and PostGIS (`RPostgres`) connections, writes named vector layers
+to GeoPackage or DuckDB connections, reads or appends named GeoPackage raster
+tables, and writes or reads query-backed raster BLOBs.
 
 ## Read vectors from raw or hex-encoded WKB/EWKB queries
 
@@ -41,11 +42,29 @@ local({
 })
 ```
 
-## Append or replace a GeoPackage vector layer
+## Read and write named vector layers (GeoPackage, DuckDB, PostGIS)
+
+`terra::vect(conn, layer = ...)` supports named layers on open `RSQLite`
+(GeoPackage), `duckdb` (with the `spatial` extension available), and
+`RPostgres` (PostGIS) connections:
+
+- **GeoPackage (`RSQLite`)**: pass the exact `layer` name; `crs` defaults to the
+  GeoPackage CRS definition.
+- **DuckDB (`duckdb`)**: pass `"table"` or `"schema.table"`; `terradbi` loads
+  `spatial`, converts the `GEOMETRY` column with `ST_AsWKB()`, and defaults
+  `crs` to `""` unless specified. When a table has multiple geometry columns,
+  specify `geom` to select one (other geometry columns are excluded).
+- **PostGIS (`RPostgres`)**: pass `"table"` or `"schema.table"`; `terradbi`
+  looks up `geometry_columns` / `geography_columns`, converts geometries with
+  `ST_AsEWKB()`, and defaults `crs` to `"EPSG:<srid>"` when `srid > 0`. Use
+  `geom` to select among multiple geometry/geography columns.
 
 `terra::writeVector(x, conn, layer = ..., overwrite = FALSE)` writes a
 `SpatVector` to an existing, file-backed GeoPackage over an open `RSQLite`
-connection and invisibly returns `terra::vect(conn, layer = layer)`.
+connection or to an open `duckdb` connection (staging WKB geometries via
+`DBI::dbWriteTable()` and materializing the target table with
+`ST_GeomFromWKB()`), and invisibly returns the written layer read back as a
+`SpatVector`.
 
 ```r
 library(terradbi)
@@ -195,6 +214,29 @@ local({
 
 The query reader decodes each BLOB into memory (rejecting 0-row results,
 SQL `NULL`, empty `raw(0)` values, and undecodable BLOBs).
+
+## Write raster BLOBs to a DBI table
+
+`writeRasterBlob(x, conn, table, column = "rast", filetype = "GTiff", overwrite = FALSE, append = FALSE)`
+serializes a `SpatRaster` to a temporary file via `terra::writeRaster()` and
+stores the resulting bytes in a single-row BLOB column via `DBI::dbWriteTable()`,
+ready to be read back with `terra::rast(conn, query = ...)`.
+
+```r
+library(terradbi)
+
+local({
+    conn <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
+    on.exit(DBI::dbDisconnect(conn))
+
+    r <- terra::rast(nrows = 2L, ncols = 3L, xmin = 0, xmax = 3, ymin = 0,
+        ymax = 2, crs = "EPSG:4326", vals = 1:6)
+    writeRasterBlob(r, conn, table = "raster_blobs")
+
+    read_back <- terra::rast(conn, query = "SELECT rast FROM raster_blobs")
+    stopifnot(identical(as.numeric(terra::values(read_back)), as.numeric(1:6)))
+})
+```
 
 ## Datatypes, band counts, and read-back
 

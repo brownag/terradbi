@@ -16,16 +16,22 @@
 hex-encoded WKB/EWKB. If omitted or \code{NULL}, the query must return exactly
 one candidate raw column: a blob column or a list column containing raw
 values and optional \code{NULL}s; hex-encoded character columns must be named
-explicitly. For a named layer, \code{geom} must be omitted, \code{NULL}, or the
-registered geometry column name.}
+explicitly. For a GeoPackage named layer, \code{geom} must be omitted, \code{NULL},
+or the registered geometry column name. For a DuckDB or PostGIS named
+layer with multiple geometry/geography columns, \code{geom} selects which
+column to read (other geometry columns are excluded).}
 
 \item{crs}{The coordinate reference system of the input geometries, as
-accepted by \code{\link[terra:vect]{terra::vect()}}. Required for queries. For a named layer,
-defaults to the GeoPackage CRS definition, or an unknown CRS if undefined.
-An explicit value overrides metadata; use \code{""} for an unknown CRS.}
+accepted by \code{\link[terra:vect]{terra::vect()}}. Required for queries. For a GeoPackage
+named layer, defaults to the GeoPackage CRS definition (or \code{""} if
+undefined). For a PostGIS named layer, defaults to \code{"EPSG:<srid>"} when
+\code{srid > 0} (or \code{""} otherwise). For a DuckDB named layer, defaults to
+\code{""} (unknown CRS). An explicit value overrides metadata; use \code{""} for an
+unknown CRS.}
 
-\item{layer}{The exact name of a GeoPackage feature layer on an open
-RSQLite connection.}
+\item{layer}{The feature layer name for a named-layer read. For GeoPackage
+(\code{RSQLite}), the exact layer name. For DuckDB or PostGIS, \code{"table"} (in
+the current schema) or \code{"schema.table"}.}
 }
 \value{
 A \code{SpatVector} with one feature per result row.
@@ -35,10 +41,14 @@ After loading terradbi, call \code{\link[terra:vect]{terra::vect()}} with an ope
 connection and exactly one of \code{query} or \code{layer}. A query must return a
 column of standard Well-Known Binary (WKB) geometries as raw blobs, or (when
 named in \code{geom}) a character column of hex-encoded WKB or EWKB strings
-(plain hexadecimal or prefixed with \verb{0x}, \verb{0X}, or \verb{\\x}). A named layer uses
-its registered GeoPackage geometry column. The remaining columns, including
-any feature ID, become attributes. Use \verb{ORDER BY} to specify query row
-order; named-layer order is unspecified. The connection remains open.
+(plain hexadecimal or prefixed with \verb{0x}, \verb{0X}, or \verb{\\x}). A named layer
+reads a feature table or view from an open \code{RSQLite} (GeoPackage), \code{duckdb}
+(with the \code{spatial} extension available), or \code{RPostgres} (PostGIS)
+connection, converting backend geometries to WKB/EWKB as needed. The
+remaining non-geometry columns (and any other non-selected columns in queries
+or GeoPackage layers), including any feature ID, become attributes. Use
+\verb{ORDER BY} to specify query row order; named-layer order is unspecified. The
+connection remains open.
 }
 \details{
 A zero-row result returns an empty vector with the input CRS and the

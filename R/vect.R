@@ -4,10 +4,14 @@
 #' connection and exactly one of `query` or `layer`. A query must return a
 #' column of standard Well-Known Binary (WKB) geometries as raw blobs, or (when
 #' named in `geom`) a character column of hex-encoded WKB or EWKB strings
-#' (plain hexadecimal or prefixed with `0x`, `0X`, or `\x`). A named layer uses
-#' its registered GeoPackage geometry column. The remaining columns, including
-#' any feature ID, become attributes. Use `ORDER BY` to specify query row
-#' order; named-layer order is unspecified. The connection remains open.
+#' (plain hexadecimal or prefixed with `0x`, `0X`, or `\x`). A named layer
+#' reads a feature table or view from an open `RSQLite` (GeoPackage), `duckdb`
+#' (with the `spatial` extension available), or `RPostgres` (PostGIS)
+#' connection, converting backend geometries to WKB/EWKB as needed. The
+#' remaining non-geometry columns (and any other non-selected columns in queries
+#' or GeoPackage layers), including any feature ID, become attributes. Use
+#' `ORDER BY` to specify query row order; named-layer order is unspecified. The
+#' connection remains open.
 #'
 #' A zero-row result returns an empty vector with the input CRS and the
 #' attribute columns; its geometry type is unknown. Typed empty WKB is kept
@@ -22,14 +26,20 @@
 #'   hex-encoded WKB/EWKB. If omitted or `NULL`, the query must return exactly
 #'   one candidate raw column: a blob column or a list column containing raw
 #'   values and optional `NULL`s; hex-encoded character columns must be named
-#'   explicitly. For a named layer, `geom` must be omitted, `NULL`, or the
-#'   registered geometry column name.
+#'   explicitly. For a GeoPackage named layer, `geom` must be omitted, `NULL`,
+#'   or the registered geometry column name. For a DuckDB or PostGIS named
+#'   layer with multiple geometry/geography columns, `geom` selects which
+#'   column to read (other geometry columns are excluded).
 #' @param crs The coordinate reference system of the input geometries, as
-#'   accepted by [terra::vect()]. Required for queries. For a named layer,
-#'   defaults to the GeoPackage CRS definition, or an unknown CRS if undefined.
-#'   An explicit value overrides metadata; use `""` for an unknown CRS.
-#' @param layer The exact name of a GeoPackage feature layer on an open
-#'   RSQLite connection.
+#'   accepted by [terra::vect()]. Required for queries. For a GeoPackage
+#'   named layer, defaults to the GeoPackage CRS definition (or `""` if
+#'   undefined). For a PostGIS named layer, defaults to `"EPSG:<srid>"` when
+#'   `srid > 0` (or `""` otherwise). For a DuckDB named layer, defaults to
+#'   `""` (unknown CRS). An explicit value overrides metadata; use `""` for an
+#'   unknown CRS.
+#' @param layer The feature layer name for a named-layer read. For GeoPackage
+#'   (`RSQLite`), the exact layer name. For DuckDB or PostGIS, `"table"` (in
+#'   the current schema) or `"schema.table"`.
 #'
 #' @returns A `SpatVector` with one feature per result row.
 #' @name vect-dbi

@@ -58,11 +58,11 @@ local({
 
     for (bad_layer in list("", NA_character_, c("a", "b"), 1L, NULL)) {
         expect_error_match(terra::vect(mock_conn, layer = bad_layer),
-            "Supply a single GeoPackage feature layer name in 'layer'")
+            "Supply a single feature layer name in 'layer'")
     }
 
     expect_error_match(terra::vect(mock_conn, layer = "pts"),
-        "Named layers require an RSQLite GeoPackage connection")
+        "Unsupported connection class 'TerradbiMockConnection' for named layers")
 
     # rast() early argument and connection validation
     for (bad_layer in list("", NA_character_, c("a", "b"), 1L, NULL)) {

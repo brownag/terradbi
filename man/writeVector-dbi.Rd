@@ -3,43 +3,46 @@
 \name{writeVector-dbi}
 \alias{writeVector-dbi}
 \alias{writeVector,SpatVector,DBIConnection-method}
-\title{Append or replace a named GeoPackage vector layer through a DBI connection}
+\title{Append or replace a named vector layer through a DBI connection}
 \usage{
 \S4method{writeVector}{SpatVector,DBIConnection}(x, filename, layer, overwrite = FALSE)
 }
 \arguments{
 \item{x}{A \code{SpatVector} to write.}
 
-\item{filename}{An open RSQLite \link[DBI:DBIConnection-class]{DBI connection}.}
+\item{filename}{An open \link[DBI:DBIConnection-class]{DBI connection} (either
+an RSQLite GeoPackage connection or a DuckDB connection).}
 
-\item{layer}{The target feature layer name. Start with an ASCII letter and
-use only ASCII letters, digits, and underscores. The \code{sqlite_} prefix is
-reserved in any letter case. The table name is stored as supplied.}
+\item{layer}{The target feature layer name. For GeoPackage connections, start
+with an ASCII letter and use only ASCII letters, digits, and underscores
+(avoiding the \code{sqlite_} prefix in any letter case). For DuckDB connections,
+supply \code{"table"} or \code{"schema.table"}.}
 
 \item{overwrite}{Logical flag (\code{FALSE} by default). When \code{FALSE}, existing
-SQLite objects or GeoPackage layers matching \code{layer} (case-insensitively)
-are rejected. When \code{TRUE}, replaces the named layer while preserving other
-layers.}
+layers (and existing SQLite objects matching \code{layer} case-insensitively on
+GeoPackage) are rejected. When \code{TRUE}, replaces the named layer while
+preserving other layers.}
 }
 \value{
-Invisibly, a \code{SpatVector} read back from the written layer via
-\code{terra::vect(filename, layer = layer)}.
+Invisibly, a \code{SpatVector} read back from the written layer.
 }
 \description{
 After loading terradbi, call \code{\link[terra:writeVector]{terra::writeVector()}} with a \code{SpatVector} and
-an open RSQLite connection to an existing, file-backed GeoPackage. By default
-(\code{overwrite = FALSE}), the method appends a new feature layer and rejects
-collisions, including names that differ from an existing SQLite object only
-in ASCII letter case. When \code{overwrite = TRUE}, it replaces the named layer
-while preserving all other layers in the GeoPackage.
+either an open RSQLite connection to an existing, file-backed GeoPackage or
+an open DuckDB connection with the \code{spatial} extension available. By default
+(\code{overwrite = FALSE}), the method creates a new feature layer and rejects
+collisions (including GeoPackage names that differ from an existing SQLite
+object only in ASCII letter case). When \code{overwrite = TRUE}, it replaces the
+named layer while preserving all other layers in the database.
 }
 \details{
-GDAL writes through a separate file connection. The write does not
-participate in DBI transactions and cannot be rolled back through DBI; any
-partial changes from a failed or interrupted GDAL write are not undone by
-DBI. Finish any transaction on \code{filename} before calling this method. The
-caller's connection stays open. The database path must not end in
-whitespace or contain a colon (except in a Windows drive prefix).
+For GeoPackage (\code{RSQLite}) connections, GDAL writes through a separate file
+connection. The write does not participate in DBI transactions and cannot be
+rolled back through DBI; any partial changes from a failed or interrupted
+GDAL write are not undone by DBI. Finish any transaction on \code{filename}
+before calling this method. The caller's connection stays open. The database
+path must not end in whitespace or contain a colon (except in a Windows
+drive prefix).
 
 Concurrent \code{terradbi} writes to the same GeoPackage file are serialized with
 an advisory directory lock (\verb{<path>.terradbi.lock}, 5-second timeout) around
@@ -49,4 +52,9 @@ fails on layer collision if \code{overwrite = FALSE} and an earlier writer
 succeeded). External processes that write directly without \code{terradbi} are
 not coordinated by this advisory lock and surface GeoPackage lock/busy
 errors if they hold a SQLite write lock.
+
+For DuckDB connections, \code{terradbi} loads the \code{spatial} extension, stages
+WKB geometries and attributes into a temporary table via
+\code{\link[DBI:dbWriteTable]{DBI::dbWriteTable()}}, materializes the target table using
+\code{ST_GeomFromWKB()}, and drops the temporary staging table on exit.
 }
