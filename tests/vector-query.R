@@ -155,6 +155,127 @@ if (requireNamespace("RSQLite", quietly = TRUE)) {
             identical(unname(terra::crds(many)),
                 cbind(as.double(bulk_ids), as.double(bulk_ids) * 2.0))
         )
+
+        to_hex <- function(raw_vec) {
+            paste(sprintf("%02x", as.integer(raw_vec)), collapse = "")
+        }
+        point_z_ewkb <- function(x, y, z) {
+            c(as.raw(c(1, 1, 0, 0, 0x80)),
+              writeBin(c(x, y, z), raw(), size = 8L, endian = "little"))
+        }
+
+        DBI::dbExecute(conn,
+            "CREATE TEMP TABLE hex_features (id INTEGER, label TEXT, shape_hex TEXT)")
+        DBI::dbExecute(conn, "INSERT INTO hex_features VALUES (?, ?, ?)",
+            params = list(1:5, c("plain", "0x", "0X", "\\x", "ewkb"), c(
+                toupper(to_hex(point_wkb(1, 2))),
+                paste0("0x", to_hex(point_wkb(3, 4))),
+                paste0("0X", to_hex(point_wkb(5, 6))),
+                paste0("\\x", to_hex(point_wkb(7, 8))),
+                to_hex(point_z_ewkb(9, 10, 11))
+            )))
+
+        hex_2d <- read_query(
+            "SELECT id, label, shape_hex FROM hex_features WHERE id <= 4 ORDER BY id",
+            geom = "shape_hex")
+        hex_ewkb <- read_query(
+            "SELECT id, shape_hex FROM hex_features WHERE id = 5",
+            geom = "shape_hex")
+        hex_empty <- read_query(
+            "SELECT id, label, shape_hex FROM hex_features WHERE 0",
+            geom = "shape_hex")
+        stopifnot(
+            nrow(hex_2d) == 4L,
+            identical(terra::geom(hex_2d, wkt = TRUE), c(
+                "POINT (1 2)", "POINT (3 4)", "POINT (5 6)", "POINT (7 8)"
+            )),
+            terra::same.crs(hex_2d, actual),
+            identical(terra::values(hex_2d), data.frame(
+                id = 1:4, label = c("plain", "0x", "0X", "\\x"))),
+            identical(terra::geom(hex_ewkb, wkt = TRUE), "POINT Z (9 10 11)"),
+            nrow(hex_empty) == 0L,
+            terra::same.crs(hex_empty, actual),
+            identical(terra::values(hex_empty),
+                data.frame(id = integer(), label = character())),
+            grepl("found 0.*'geom'",
+                query_error("SELECT id, shape_hex FROM hex_features"))
+        )
+
+        prefixes <- c("", "0x", "0X", "\\x")
+        DBI::dbExecute(conn,
+            "CREATE TEMP TABLE many_hex_points (id INTEGER, shape_hex TEXT)")
+        DBI::dbExecute(conn, "INSERT INTO many_hex_points VALUES (?, ?)",
+            params = list(bulk_ids, vapply(bulk_ids, function(i) {
+                prefix <- prefixes[((i - 1L) %% length(prefixes)) + 1L]
+                paste0(prefix, to_hex(point_wkb(as.double(i), as.double(i) * 3.0)))
+            }, character(1L))))
+        many_hex <- read_query(
+            "SELECT id, shape_hex FROM many_hex_points ORDER BY id",
+            geom = "shape_hex")
+        stopifnot(
+            nrow(many_hex) == n_bulk,
+            identical(many_hex$id, bulk_ids),
+            terra::same.crs(many_hex, actual),
+            identical(unname(terra::crds(many_hex)),
+                cbind(as.double(bulk_ids), as.double(bulk_ids) * 3.0))
+        )
+
+        DBI::dbExecute(conn,
+            "CREATE TEMP TABLE bad_hex_features (id INTEGER, shape_hex TEXT)")
+        DBI::dbExecute(conn, "INSERT INTO bad_hex_features VALUES (?, ?)",
+            params = list(1:7, c(
+                NA_character_,
+                "",
+                "0x",
+                "010",
+                "0x123",
+                "01zz",
+                "0x01 02"
+            )))
+
+        valid_hex_row <- paste0("'", to_hex(point_wkb(1, 2)), "'")
+        line_hex_row <- paste0("'", to_hex(as.raw(c(1, 2, rep(0, 7)))), "'")
+        stopifnot(
+            grepl("^WKB column 'shape_hex', result row 1: SQL NULL",
+                query_error("SELECT shape_hex FROM bad_hex_features WHERE id = 1",
+                    "shape_hex")),
+            grepl("^WKB column 'shape_hex', result row 2: SQL NULL",
+                query_error(paste(
+                    "SELECT", valid_hex_row, "AS shape_hex",
+                    "UNION ALL SELECT shape_hex FROM bad_hex_features WHERE id = 1"),
+                    "shape_hex")),
+            grepl("^WKB column 'shape_hex', result row 1: expected a nonempty hex WKB string",
+                query_error("SELECT shape_hex FROM bad_hex_features WHERE id = 2",
+                    "shape_hex")),
+            grepl("^WKB column 'shape_hex', result row 2: expected a nonempty hex WKB string",
+                query_error(paste(
+                    "SELECT", valid_hex_row, "AS shape_hex",
+                    "UNION ALL SELECT shape_hex FROM bad_hex_features WHERE id = 3"),
+                    "shape_hex")),
+            grepl("^WKB column 'shape_hex', result row 1: odd-length hex WKB string",
+                query_error("SELECT shape_hex FROM bad_hex_features WHERE id = 4",
+                    "shape_hex")),
+            grepl("^WKB column 'shape_hex', result row 2: odd-length hex WKB string",
+                query_error(paste(
+                    "SELECT", valid_hex_row, "AS shape_hex",
+                    "UNION ALL SELECT shape_hex FROM bad_hex_features WHERE id = 5"),
+                    "shape_hex")),
+            grepl("^WKB column 'shape_hex', result row 1: invalid hex character",
+                query_error("SELECT shape_hex FROM bad_hex_features WHERE id = 6",
+                    "shape_hex")),
+            grepl("^WKB column 'shape_hex', result row 2: invalid hex character",
+                query_error(paste(
+                    "SELECT", valid_hex_row, "AS shape_hex",
+                    "UNION ALL SELECT shape_hex FROM bad_hex_features WHERE id = 7"),
+                    "shape_hex")),
+            grepl("^WKB column 'shape_hex', result row 1: return standard WKB",
+                query_error("SELECT '0101' AS shape_hex", "shape_hex")),
+            grepl("^WKB column 'shape_hex', result row 2 has a different geometry family",
+                query_error(paste(
+                    "SELECT", valid_hex_row, "AS shape_hex",
+                    "UNION ALL SELECT", line_hex_row, "AS shape_hex"),
+                    "shape_hex"))
+        )
     })
 } else {
     message("Skipping SQLite query assertions: RSQLite is unavailable.")

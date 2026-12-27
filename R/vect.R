@@ -96,7 +96,12 @@ setMethod("vect", signature(x = "DBIConnection"),
 
         features <- terra::vect()
         if (nrow(result) > 0L) {
-            wkb <- as.list(result[[geometry]])
+            column_values <- result[[geometry]]
+            wkb <- if (!named_layer && is.character(column_values)) {
+                decode_hex_wkb(column_values, geom)
+            } else {
+                as.list(column_values)
+            }
             features <- decode_query_geometries(wkb, geom, named_layer)
         }
         if (nrow(features) != nrow(result)) {
@@ -225,4 +230,44 @@ decode_query_geometry <- function(value, column, row, named_layer) {
         stop(location, "WKB must produce exactly one feature.", call. = FALSE)
     }
     feature
+}
+
+decode_hex_wkb <- function(hex, column) {
+    stripped <- sub("^(0[xX]|\\\\x)", "", hex, useBytes = TRUE)
+    is_na <- is.na(hex)
+    is_empty <- !is_na & !nzchar(stripped)
+    is_nonhex <- !is_na & !is_empty &
+        grepl("[^0-9A-Fa-f]", stripped, useBytes = TRUE)
+    is_odd <- !is_na & !is_empty & !is_nonhex &
+        (nchar(stripped, type = "bytes") %% 2L != 0L)
+    bad <- is_na | is_empty | is_nonhex | is_odd
+    row <- match(TRUE, bad, nomatch = 0L)
+    if (row > 0L) {
+        location <- paste0("WKB column '", column, "', result row ", row, ": ")
+        if (is_na[row]) {
+            stop(location,
+                "SQL NULL geometry; filter it or return typed empty WKB.",
+                call. = FALSE)
+        }
+        if (is_empty[row]) {
+            stop(location, "expected a nonempty hex WKB string.",
+                call. = FALSE)
+        }
+        if (is_nonhex[row]) {
+            stop(location, "invalid hex character(s) in WKB string.",
+                call. = FALSE)
+        }
+        stop(location, "odd-length hex WKB string.", call. = FALSE)
+    }
+
+    lut <- rep.int(-1L, 256L)
+    lut[49L:58L] <- 0L:9L
+    lut[66L:71L] <- 10L:15L
+    lut[98L:103L] <- 10L:15L
+
+    lapply(stripped, function(value) {
+        nibbles <- lut[as.integer(charToRaw(value)) + 1L]
+        idx <- seq.int(1L, length(nibbles), by = 2L)
+        as.raw(16L * nibbles[idx] + nibbles[idx + 1L])
+    })
 }
