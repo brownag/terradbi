@@ -22,58 +22,138 @@
     invisible(NULL)
 }
 
-#' Read a named GeoPackage raster from a DBI connection
+.rast_from_layer <- function(x, layer) {
+    if (!is.character(layer) || length(layer) != 1L ||
+        is.na(layer) || !nzchar(layer)) {
+        stop("Supply a single GeoPackage raster table name in 'layer'.",
+            call. = FALSE)
+    }
+    source_error <- "Use an open RSQLite connection to a file-backed GeoPackage."
+    path <- .geopackage_main_path(x, source_error)
+    tables <- DBI::dbGetQuery(x,
+        "SELECT name FROM main.sqlite_master WHERE type = 'table'")$name
+    if (!all(c("gpkg_contents", "gpkg_spatial_ref_sys") %in% tables)) {
+        stop(source_error, call. = FALSE)
+    }
+    contents <- DBI::dbGetQuery(x,
+        "SELECT data_type FROM main.gpkg_contents WHERE table_name = ?",
+        params = list(layer))
+    if (identical(contents$data_type, "features")) {
+        stop("GeoPackage layer '", layer, "' is a vector layer. ",
+            "Use terra::vect() to read it.", call. = FALSE)
+    }
+    if (!("gpkg_tile_matrix_set" %in% tables) ||
+        !any(contents$data_type %in% c("tiles", "2d-gridded-coverage")) ||
+        nrow(DBI::dbGetQuery(x, paste(
+            "SELECT table_name FROM main.gpkg_tile_matrix_set",
+            "WHERE table_name = ?"), params = list(layer))) != 1L) {
+        stop("No registered GeoPackage raster table named '", layer,
+            "'. Check the exact raster table name.", call. = FALSE)
+    }
+    .geopackage_require_tiles(x, layer, tables = tables, allow_missing = TRUE)
+
+    tryCatch(terra::rast(path, opts = paste0("TABLE=", layer)),
+        error = function(e) {
+            stop("Cannot open GeoPackage raster table '", layer,
+                "'. Check that the raster is committed and readable by GDAL: ",
+                conditionMessage(e), call. = FALSE)
+        })
+}
+
+.decode_query_raster <- function(value, column, row) {
+    location <- paste0("Raster BLOB column '", column, "', result row ",
+        row, ": ")
+    if (is.null(value) ||
+        (is.atomic(value) && length(value) == 1L && is.na(value))) {
+        stop(location, "SQL NULL raster BLOB.", call. = FALSE)
+    }
+    if (!is.raw(value) || !length(value)) {
+        stop(location, "expected a nonempty raw raster BLOB.", call. = FALSE)
+    }
+    tryCatch({
+        if (methods::hasMethod(terra::rast, "raw")) {
+            raster <- terra::rast(value)
+            if (!all(terra::inMemory(raster))) {
+                raster <- terra::toMemory(raster)
+            }
+            raster
+        } else {
+            tmp <- tempfile()
+            on.exit(unlink(tmp), add = TRUE)
+            writeBin(value, tmp)
+            terra::toMemory(terra::rast(tmp))
+        }
+    }, error = function(e) {
+        stop(location, "cannot decode raster BLOB: ",
+            conditionMessage(e), call. = FALSE)
+    })
+}
+
+.rast_from_query <- function(x, query) {
+    if (!is.character(query) || length(query) != 1L ||
+        is.na(query) || !nzchar(query)) {
+        stop("Supply a single SQL statement in 'query'.", call. = FALSE)
+    }
+    result <- DBI::dbGetQuery(x, query)
+    if (nrow(result) == 0L) {
+        stop("Raster query returned 0 rows.", call. = FALSE)
+    }
+    candidates <- which(vapply(result, function(column) {
+        inherits(column, "blob") || (is.list(column) &&
+            any(vapply(column, is.raw, logical(1L))) &&
+            all(vapply(column, function(value) {
+                is.raw(value) || is.null(value)
+            }, logical(1L))))
+    }, logical(1L)))
+    if (length(candidates) != 1L) {
+        stop("Expected one candidate raster BLOB column; found ",
+            length(candidates), ".", call. = FALSE)
+    }
+    col_name <- names(result)[candidates]
+    blobs <- as.list(result[[candidates]])
+    rasters <- lapply(seq_along(blobs), function(row) {
+        .decode_query_raster(blobs[[row]], col_name, row)
+    })
+    if (length(rasters) == 1L) {
+        return(rasters[[1L]])
+    }
+    terra::sprc(rasters)
+}
+
+#' Read a GeoPackage raster or raster BLOB query from a DBI connection
 #'
-#' After loading terradbi, call [terra::rast()] with an open RSQLite
-#' connection to a file-backed GeoPackage and the exact raster table name.
-#' GDAL opens the file separately and reads committed raster data. Keep the
-#' GeoPackage file available while using the returned raster. The DBI
-#' connection remains open and is owned by the caller.
+#' After loading terradbi, call [terra::rast()] with an open DBI connection and
+#' exactly one of `layer` or `query`. With `layer`, `x` must be an open RSQLite
+#' connection to a file-backed GeoPackage and `layer` the exact raster table
+#' name; GDAL opens the file separately and reads committed raster data, so
+#' keep the GeoPackage file available while using the returned raster. With
+#' `query`, the SQL statement must return at least one row with a single binary
+#' BLOB column containing GDAL-readable raster bytes (such as GeoTIFF), which
+#' are decoded into memory. The DBI connection remains open and is owned by the
+#' caller.
 #'
-#' @param x An open RSQLite [DBI connection][DBI::DBIConnection-class].
+#' @param x An open [DBI connection][DBI::DBIConnection-class].
 #' @param layer The exact name of a registered GeoPackage raster table.
+#' @param query A single SQL query returning a binary raster BLOB column.
 #'
-#' @returns A file-backed `SpatRaster`.
+#' @returns For `layer`, a file-backed `SpatRaster`. For `query`, an in-memory
+#'   `SpatRaster` (1 row) or `SpatRasterCollection` (multiple rows).
 #' @name rast-dbi
 #' @aliases rast,DBIConnection-method
 #' @importFrom terra rast
 #' @export
 setMethod("rast", signature(x = "DBIConnection"),
-    function(x, layer) {
-        if (missing(layer) || !is.character(layer) || length(layer) != 1L ||
-            is.na(layer) || !nzchar(layer)) {
-            stop("Supply a single GeoPackage raster table name in 'layer'.",
-                call. = FALSE)
+    function(x, layer, query) {
+        if (missing(layer) && missing(query)) {
+            stop("Supply a single GeoPackage raster table name in 'layer' ",
+                "or a SQL statement in 'query'.", call. = FALSE)
         }
-        source_error <- "Use an open RSQLite connection to a file-backed GeoPackage."
-        path <- .geopackage_main_path(x, source_error)
-        tables <- DBI::dbGetQuery(x,
-            "SELECT name FROM main.sqlite_master WHERE type = 'table'")$name
-        if (!all(c("gpkg_contents", "gpkg_spatial_ref_sys") %in% tables)) {
-            stop(source_error, call. = FALSE)
+        if (!missing(layer) && !missing(query)) {
+            stop("Supply exactly one of 'layer' or 'query'.", call. = FALSE)
         }
-        contents <- DBI::dbGetQuery(x,
-            "SELECT data_type FROM main.gpkg_contents WHERE table_name = ?",
-            params = list(layer))
-        if (identical(contents$data_type, "features")) {
-            stop("GeoPackage layer '", layer, "' is a vector layer. ",
-                "Use terra::vect() to read it.", call. = FALSE)
+        if (!missing(query)) {
+            return(.rast_from_query(x, query))
         }
-        if (!("gpkg_tile_matrix_set" %in% tables) ||
-            !any(contents$data_type %in% c("tiles", "2d-gridded-coverage")) ||
-            nrow(DBI::dbGetQuery(x, paste(
-                "SELECT table_name FROM main.gpkg_tile_matrix_set",
-                "WHERE table_name = ?"), params = list(layer))) != 1L) {
-            stop("No registered GeoPackage raster table named '", layer,
-                "'. Check the exact raster table name.", call. = FALSE)
-        }
-        .geopackage_require_tiles(x, layer, tables = tables, allow_missing = TRUE)
-
-        tryCatch(terra::rast(path, opts = paste0("TABLE=", layer)),
-            error = function(e) {
-                stop("Cannot open GeoPackage raster table '", layer,
-                    "'. Check that the raster is committed and readable by GDAL: ",
-                    conditionMessage(e), call. = FALSE)
-            })
+        .rast_from_layer(x, layer)
     }
 )
