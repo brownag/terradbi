@@ -1,4 +1,4 @@
-# terradbi (development version)
+# terradbi 0.2.0
 
 * Extended `terra::vect(conn, layer = ...)` to support named feature layers on
   DuckDB (`duckdb_connection`, via the `spatial` extension and `ST_AsWKB()`) and
