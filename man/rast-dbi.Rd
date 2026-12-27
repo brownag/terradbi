@@ -3,22 +3,37 @@
 \name{rast-dbi}
 \alias{rast-dbi}
 \alias{rast,DBIConnection-method}
-\title{Read a named GeoPackage raster from a DBI connection}
+\title{Read a GeoPackage raster or raster BLOB query from a DBI connection}
 \usage{
-\S4method{rast}{DBIConnection}(x, layer)
+\S4method{rast}{DBIConnection}(x, layer, query)
 }
 \arguments{
-\item{x}{An open RSQLite \link[DBI:DBIConnection-class]{DBI connection}.}
+\item{x}{An open \link[DBI:DBIConnection-class]{DBI connection}.}
 
 \item{layer}{The exact name of a registered GeoPackage raster table.}
+
+\item{query}{A single SQL query returning a binary raster BLOB column.}
 }
 \value{
-A file-backed \code{SpatRaster}.
+For \code{layer}, a file-backed \code{SpatRaster}. For \code{query}, an in-memory
+\code{SpatRaster} (1 row) or \code{SpatRasterCollection} (multiple rows).
 }
 \description{
-After loading terradbi, call \code{\link[terra:rast]{terra::rast()}} with an open RSQLite
-connection to a file-backed GeoPackage and the exact raster table name.
-GDAL opens the file separately and reads committed raster data. Keep the
-GeoPackage file available while using the returned raster. The DBI
-connection remains open and is owned by the caller.
+After loading terradbi, call \code{\link[terra:rast]{terra::rast()}} with an open DBI connection and
+exactly one of \code{layer} or \code{query}. With \code{layer}, \code{x} must be an open RSQLite
+connection to a file-backed GeoPackage and \code{layer} the exact name of a
+registered raster table (\code{gpkg_contents} and \code{gpkg_tile_matrix_set}); if the
+tile table exists in \code{main}, it must contain at least one tile (zero-tile
+tables from empty or interrupted writes are rejected). GDAL opens the file
+separately and reads committed raster data, so keep the GeoPackage file
+available while using the returned raster.
+}
+\details{
+With \code{query}, the SQL statement must return at least one row with a single
+candidate binary BLOB column (a \code{blob} column or a list column of \code{raw}
+elements with optional \code{NULL}s) containing GDAL-readable raster bytes (such
+as GeoTIFF). Zero-row results, SQL \code{NULL}/\code{NA} values, empty \code{raw(0)}
+entries, and undecodable BLOBs are rejected. Each BLOB is decoded into memory,
+so the returned object remains usable after \code{x} is closed. The DBI connection
+remains open and is owned by the caller.
 }

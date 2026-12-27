@@ -6,10 +6,25 @@
 #' differ from an existing SQLite object only in ASCII letter case.
 #'
 #' GDAL writes through a separate file connection. The write does not
-#' participate in DBI transactions and cannot be rolled back through DBI.
-#' Finish any transaction on `filename` before calling this method. The
+#' participate in DBI transactions and cannot be rolled back through DBI; any
+#' partial changes from a failed or interrupted GDAL write are not undone by
+#' DBI. Finish any transaction on `filename` before calling this method. The
 #' caller's connection stays open. The database path must not end in
 #' whitespace or contain a colon (except in a Windows drive prefix).
+#'
+#' Concurrent `terradbi` writes to the same GeoPackage file are serialized with
+#' an advisory directory lock (`<path>.terradbi.lock`, 5-second timeout) around
+#' collision checks, the GDAL write, post-write verification, metadata updates,
+#' and read-back. A concurrent `terradbi` writer waits up to 5 seconds before
+#' timing out (or fails on layer collision if the earlier writer succeeded).
+#' External processes that write directly without `terradbi` are not
+#' coordinated by this advisory lock and surface GeoPackage lock/busy errors if
+#' they hold a SQLite write lock.
+#'
+#' After GDAL returns, `writeRaster()` verifies that the new tile table exists
+#' in `main` and contains at least one tile before writing `gpkg_metadata` or
+#' returning. Empty or interrupted writes that produce zero tiles (such as
+#' all-`NA` rasters) are rejected with an error.
 #'
 #' The supported input matrix is verified against the installed GDAL
 #' GeoPackage raster driver. `"FLT4S"`, `"INT2S"`, and `"INT2U"` accept

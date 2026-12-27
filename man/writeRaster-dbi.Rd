@@ -34,10 +34,25 @@ differ from an existing SQLite object only in ASCII letter case.
 }
 \details{
 GDAL writes through a separate file connection. The write does not
-participate in DBI transactions and cannot be rolled back through DBI.
-Finish any transaction on \code{filename} before calling this method. The
+participate in DBI transactions and cannot be rolled back through DBI; any
+partial changes from a failed or interrupted GDAL write are not undone by
+DBI. Finish any transaction on \code{filename} before calling this method. The
 caller's connection stays open. The database path must not end in
 whitespace or contain a colon (except in a Windows drive prefix).
+
+Concurrent \code{terradbi} writes to the same GeoPackage file are serialized with
+an advisory directory lock (\verb{<path>.terradbi.lock}, 5-second timeout) around
+collision checks, the GDAL write, post-write verification, metadata updates,
+and read-back. A concurrent \code{terradbi} writer waits up to 5 seconds before
+timing out (or fails on layer collision if the earlier writer succeeded).
+External processes that write directly without \code{terradbi} are not
+coordinated by this advisory lock and surface GeoPackage lock/busy errors if
+they hold a SQLite write lock.
+
+After GDAL returns, \code{writeRaster()} verifies that the new tile table exists
+in \code{main} and contains at least one tile before writing \code{gpkg_metadata} or
+returning. Empty or interrupted writes that produce zero tiles (such as
+all-\code{NA} rasters) are rejected with an error.
 
 The supported input matrix is verified against the installed GDAL
 GeoPackage raster driver. \code{"FLT4S"}, \code{"INT2S"}, and \code{"INT2U"} accept
@@ -47,13 +62,11 @@ combinations fail before GDAL is called, so the GeoPackage is left
 unchanged. No datatype inference is performed.
 
 \code{"INT1U"} values must be representable as Byte integers from 0 to 255;
-values outside that range are not coerced or otherwise adapted.
-
-When writing \code{"INT1U"}, the terra write path does not store GDAL's
-\code{BAND_COUNT} metadata. Default reads through \code{terra::rast(conn, layer = ...)} therefore open \code{"INT1U"} tables as four bands: only a four-band
-\code{"INT1U"} write round-trips band count, band order, and values exactly
-through that default reader. One- to three-band \code{"INT1U"} tiles store
-the written values but require an explicit GDAL \code{BAND_COUNT} open
-option to recover their exact band count; this package's reader does
-not expose that option.
+values outside that range are not coerced or otherwise adapted. For one-
+to three-band \code{"INT1U"} writes, \code{terradbi} records GDAL's \code{BAND_COUNT}
+metadata in \code{gpkg_metadata} so default reads through
+\code{terra::rast(conn, layer = ...)} round-trip exact band count, band order,
+values in 0–255, extent, and CRS for all one- to four-band \code{"INT1U"}
+tables. Multi-band \code{"INT1U"} GeoPackage tables do not preserve R \code{NA}
+as a separate \code{NoData} mask.
 }

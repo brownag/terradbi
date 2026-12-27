@@ -124,13 +124,20 @@
 #'
 #' After loading terradbi, call [terra::rast()] with an open DBI connection and
 #' exactly one of `layer` or `query`. With `layer`, `x` must be an open RSQLite
-#' connection to a file-backed GeoPackage and `layer` the exact raster table
-#' name; GDAL opens the file separately and reads committed raster data, so
-#' keep the GeoPackage file available while using the returned raster. With
-#' `query`, the SQL statement must return at least one row with a single binary
-#' BLOB column containing GDAL-readable raster bytes (such as GeoTIFF), which
-#' are decoded into memory. The DBI connection remains open and is owned by the
-#' caller.
+#' connection to a file-backed GeoPackage and `layer` the exact name of a
+#' registered raster table (`gpkg_contents` and `gpkg_tile_matrix_set`); if the
+#' tile table exists in `main`, it must contain at least one tile (zero-tile
+#' tables from empty or interrupted writes are rejected). GDAL opens the file
+#' separately and reads committed raster data, so keep the GeoPackage file
+#' available while using the returned raster.
+#'
+#' With `query`, the SQL statement must return at least one row with a single
+#' candidate binary BLOB column (a `blob` column or a list column of `raw`
+#' elements with optional `NULL`s) containing GDAL-readable raster bytes (such
+#' as GeoTIFF). Zero-row results, SQL `NULL`/`NA` values, empty `raw(0)`
+#' entries, and undecodable BLOBs are rejected. Each BLOB is decoded into memory,
+#' so the returned object remains usable after `x` is closed. The DBI connection
+#' remains open and is owned by the caller.
 #'
 #' @param x An open [DBI connection][DBI::DBIConnection-class].
 #' @param layer The exact name of a registered GeoPackage raster table.

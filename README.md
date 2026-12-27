@@ -49,15 +49,28 @@ with different letter case, causes the append to fail.
 
 GDAL accesses the GeoPackage file separately from the DBI connection.
 Finish any open DBI transaction before appending: DBI cannot roll back the
-raster write. The caller owns the DBI connection, and the GeoPackage file
-must remain available while using a file-backed raster returned by terra.
+raster write, including partial changes from an interrupted or failed GDAL
+write. After GDAL writes, `writeRaster()` verifies that the new tile table
+exists and contains at least one tile before recording metadata; similarly,
+`terra::rast(conn, layer = ...)` rejects registered raster tables that
+contain zero tiles.
 
-## Cache a GeoTIFF tile in a SQLite BLOB
+Concurrent `terradbi` `writeRaster()` calls on the same GeoPackage file are
+serialized using an advisory directory lock (`<path>.terradbi.lock`, 5-second
+timeout) around collision checks, writing, tile verification, metadata
+updates, and read-back. External writers that do not use `terradbi` are not
+coordinated by this advisory lock and fail with a GeoPackage lock/busy error
+if they hold a SQLite write lock. The caller owns the DBI connection, and the
+GeoPackage file must remain available while using a file-backed raster
+returned by terra.
 
-`terra::encodeRaster()` and `terra::rast()` pass raster bytes without a
-temporary file. terradbi's GeoPackage raster reader opens a file-backed table
-through GDAL and does not currently read raster BLOBs, so this is a new
-workflow rather than a replacement for an existing temporary-file path.
+## Read raster BLOBs from a DBI query
+
+`terra::rast(conn, query = ...)` decodes GDAL-readable raster BLOBs (such as
+GeoTIFF) stored in SQL tables directly into memory. A 1-row query returns an
+in-memory `SpatRaster`, and a multi-row query returns an in-memory
+`SpatRasterCollection` (`terra::sprc()`) in query order; both remain usable
+after the DBI connection is closed.
 
 ```r
 library(terradbi)
@@ -72,20 +85,23 @@ local({
     )
     terra::values(original) <- c(NA, 2:11, NA)
 
-    bytes <- terra::encodeRaster(original, datatype = "INT2S", NAflag = -9999)
+    tmp <- tempfile(fileext = ".tif")
+    on.exit(unlink(tmp), add = TRUE)
+    terra::writeRaster(original, tmp, datatype = "INT2S", NAflag = -9999,
+        overwrite = TRUE)
+    bytes <- readBin(tmp, "raw", file.info(tmp)$size)
+
     DBI::dbExecute(conn,
         "CREATE TABLE tile_cache (tile_id INTEGER PRIMARY KEY, data BLOB)")
     DBI::dbExecute(conn, "INSERT INTO tile_cache VALUES (?, ?)",
         params = list(1L, list(bytes)))
 
-    blob <- DBI::dbGetQuery(conn,
-        "SELECT data FROM tile_cache WHERE tile_id = ?",
-        params = list(1L))$data[[1L]]
-    cached <- terra::rast(blob)
+    cached <- terra::rast(conn,
+        query = "SELECT data FROM tile_cache WHERE tile_id = 1")
 
     stopifnot(
-        is.raw(blob),
-        terra::inMemory(cached),
+        inherits(cached, "SpatRaster"),
+        all(terra::inMemory(cached)),
         identical(terra::sources(cached), ""),
         identical(as.numeric(terra::values(cached)),
             as.numeric(terra::values(original))),
@@ -98,8 +114,8 @@ local({
 })
 ```
 
-The raw read avoids a temporary raster file but still decodes the whole tile
-into memory.
+The query reader decodes each BLOB into memory (rejecting 0-row results,
+SQL `NULL`, empty `raw(0)` values, and undecodable BLOBs).
 
 ## Datatypes, band counts, and read-back
 
@@ -115,12 +131,8 @@ Unsupported band-count and datatype combinations fail before GDAL is
 called, leaving the GeoPackage unchanged. This matches the verified write
 limits of the installed GDAL GeoPackage raster driver.
 
-There is a read-back caveat for `"INT1U"`: the terra write path does not
-store GDAL's `BAND_COUNT` metadata, so default reads through
-`terra::rast(conn, layer = ...)` open `"INT1U"` tables as four bands. Only
-a four-band `"INT1U"` write round-trips band count, band order, and values
-exactly. One- to three-band `"INT1U"` tiles contain the written values but
-need an explicit GDAL `BAND_COUNT` open option to recover their exact
-bands; the package reader does not expose that option. Use four-band
-`"INT1U"` rasters when exact default round-trip matters, or keep
-single-band rasters as `"FLT4S"`, `"INT2S"`, or `"INT2U"`.
+For one- to three-band `"INT1U"` writes, `terradbi` records GDAL's
+`BAND_COUNT` metadata in `gpkg_metadata`, so `terra::rast(conn, layer = ...)`
+round-trips exact band count, band order, values in 0 to 255, extent, and
+CRS for all one- to four-band `"INT1U"` tables. Multi-band `"INT1U"`
+GeoPackage tables do not preserve R `NA` as a separate `NoData` mask.
