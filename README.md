@@ -52,6 +52,55 @@ Finish any open DBI transaction before appending: DBI cannot roll back the
 raster write. The caller owns the DBI connection, and the GeoPackage file
 must remain available while using a file-backed raster returned by terra.
 
+## Cache a GeoTIFF tile in a SQLite BLOB
+
+`terra::encodeRaster()` and `terra::rast()` pass raster bytes without a
+temporary file. terradbi's GeoPackage raster reader opens a file-backed table
+through GDAL and does not currently read raster BLOBs, so this is a new
+workflow rather than a replacement for an existing temporary-file path.
+
+```r
+library(terradbi)
+
+local({
+    conn <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
+    on.exit(DBI::dbDisconnect(conn))
+
+    original <- terra::rast(
+        nrows = 3L, ncols = 4L, xmin = 10, xmax = 14, ymin = 20, ymax = 23,
+        crs = "EPSG:32631"
+    )
+    terra::values(original) <- c(NA, 2:11, NA)
+
+    bytes <- terra::encodeRaster(original, datatype = "INT2S", NAflag = -9999)
+    DBI::dbExecute(conn,
+        "CREATE TABLE tile_cache (tile_id INTEGER PRIMARY KEY, data BLOB)")
+    DBI::dbExecute(conn, "INSERT INTO tile_cache VALUES (?, ?)",
+        params = list(1L, list(bytes)))
+
+    blob <- DBI::dbGetQuery(conn,
+        "SELECT data FROM tile_cache WHERE tile_id = ?",
+        params = list(1L))$data[[1L]]
+    cached <- terra::rast(blob)
+
+    stopifnot(
+        is.raw(blob),
+        terra::inMemory(cached),
+        identical(terra::sources(cached), ""),
+        identical(as.numeric(terra::values(cached)),
+            as.numeric(terra::values(original))),
+        identical(as.vector(terra::ext(cached)),
+            as.vector(terra::ext(original))),
+        terra::same.crs(cached, original),
+        identical(is.na(terra::values(cached)),
+            is.na(terra::values(original)))
+    )
+})
+```
+
+The raw read avoids a temporary raster file but still decodes the whole tile
+into memory.
+
 ## Datatypes, band counts, and read-back
 
 `writeRaster()` accepts these `datatype` choices without inferring a type:
