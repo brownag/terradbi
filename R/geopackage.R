@@ -1,6 +1,6 @@
 geopackage_layer <- function(conn, layer) {
     tables <- c("gpkg_geometry_columns", "gpkg_spatial_ref_sys")
-    if (!inherits(conn, "SQLiteConnection") ||
+    if (.dbi_backend(conn) != "sqlite" ||
         !all(tables %in% DBI::dbListTables(conn))) {
         stop("Named layers require an RSQLite GeoPackage connection. ",
             "Use 'query' for SQL that returns standard WKB.", call. = FALSE)
@@ -25,7 +25,7 @@ geopackage_layer <- function(conn, layer) {
     if (is.na(metadata$crs) || metadata$crs == "undefined") {
         metadata$crs <- ""
     }
-    metadata
+    list(geom = metadata$geom, crs = metadata$crs, query = NULL)
 }
 
 strip_geopackage_header <- function(value, location) {

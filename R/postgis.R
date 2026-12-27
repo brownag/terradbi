@@ -46,12 +46,7 @@ postgis_layer <- function(conn, layer, geom = NULL) {
         ""
     }
 
-    field_target <- if (is.null(parsed$schema)) {
-        parsed$table
-    } else {
-        DBI::Id(schema = parsed$schema, table = parsed$table)
-    }
-    fields <- DBI::dbListFields(conn, field_target)
+    fields <- DBI::dbListFields(conn, .layer_id(parsed))
 
     geom_expr_fn <- if (isTRUE(row$is_geography[1L])) {
         function(qcol) paste0("ST_AsEWKB(CAST(", qcol, " AS geometry)) AS ", qcol)

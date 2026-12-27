@@ -49,7 +49,7 @@
 #' @export
 setMethod("writeVector", signature(x = "SpatVector", filename = "DBIConnection"),
     function(x, filename, layer, overwrite = FALSE) {
-        if (inherits(filename, "duckdb_connection")) {
+        if (.dbi_backend(filename) == "duckdb") {
             if (missing(layer)) {
                 stop("Supply a single layer name as 'table' or 'schema.table'.",
                     call. = FALSE)
@@ -64,10 +64,7 @@ setMethod("writeVector", signature(x = "SpatVector", filename = "DBIConnection")
                 "use only ASCII letters, digits and underscores, and avoid ",
                 "the reserved 'sqlite_' prefix.", call. = FALSE)
         }
-        if (!is.logical(overwrite) || length(overwrite) != 1L ||
-            is.na(overwrite)) {
-            stop("Supply TRUE or FALSE for 'overwrite'.", call. = FALSE)
-        }
+        .assert_single_logical(overwrite, "overwrite")
         source_error <- "Use an open RSQLite connection to an existing file-backed GeoPackage."
         path <- .geopackage_main_path(filename, source_error)
         colon_path <- path
@@ -147,16 +144,10 @@ setMethod("writeVector", signature(x = "SpatVector", filename = "DBIConnection")
 
 .write_vector_duckdb <- function(x, filename, layer, overwrite = FALSE) {
     parsed <- .parse_layer_name(layer)
-    if (!is.logical(overwrite) || length(overwrite) != 1L || is.na(overwrite)) {
-        stop("Supply TRUE or FALSE for 'overwrite'.", call. = FALSE)
-    }
+    .assert_single_logical(overwrite, "overwrite")
     duckdb_ensure_spatial(filename)
 
-    table_ref <- if (is.null(parsed$schema)) {
-        parsed$table
-    } else {
-        DBI::Id(schema = parsed$schema, table = parsed$table)
-    }
+    table_ref <- .layer_id(parsed)
     if (!overwrite && suppressMessages(DBI::dbExistsTable(filename, table_ref))) {
         stop("DuckDB layer '", layer, "' already exists.", call. = FALSE)
     }

@@ -74,16 +74,17 @@ setMethod("vect", signature(x = "DBIConnection"),
                 stop("Supply a single feature layer name in 'layer'.",
                     call. = FALSE)
             }
-            if (inherits(x, "SQLiteConnection")) {
+            backend <- .dbi_backend(x)
+            if (backend == "sqlite") {
                 is_geopackage <- TRUE
                 metadata <- geopackage_layer(x, layer)
                 if (!is.null(geom) && geom != metadata$geom) {
                     stop("'geom' must match the registered geometry column '",
                         metadata$geom, "'.", call. = FALSE)
                 }
-            } else if (inherits(x, "duckdb_connection")) {
+            } else if (backend == "duckdb") {
                 metadata <- duckdb_layer(x, layer, geom = geom)
-            } else if (inherits(x, "PqConnection")) {
+            } else if (backend == "postgis") {
                 metadata <- postgis_layer(x, layer, geom = geom)
             } else {
                 stop("Unsupported connection class '",

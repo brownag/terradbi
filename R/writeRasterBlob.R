@@ -1,17 +1,3 @@
-.assert_single_string <- function(value, arg) {
-    if (!is.character(value) || length(value) != 1L ||
-        is.na(value) || !nzchar(value)) {
-        stop("Supply a single non-empty character string in '", arg, "'.",
-            call. = FALSE)
-    }
-}
-
-.assert_single_logical <- function(value, arg) {
-    if (!is.logical(value) || length(value) != 1L || is.na(value)) {
-        stop("Supply TRUE or FALSE for '", arg, "'.", call. = FALSE)
-    }
-}
-
 #' Write a raster BLOB to a DBI table
 #'
 #' Serializes a `SpatRaster` to a temporary file via [terra::writeRaster()] and
@@ -58,17 +44,7 @@ writeRasterBlob <- function(x, conn, table, column = "rast",
             call. = FALSE)
     }
 
-    tmp_dir <- tempfile("terradbi_blob_")
-    dir.create(tmp_dir)
-    on.exit(unlink(tmp_dir, recursive = TRUE), add = TRUE)
-    tmp <- file.path(tmp_dir, "raster")
-    terra::writeRaster(x, tmp, filetype = filetype, overwrite = TRUE)
-    size <- file.info(tmp)$size
-    if (is.na(size) || size <= 0) {
-        stop("Failed to read serialized raster bytes from temporary file.",
-            call. = FALSE)
-    }
-    blob <- readBin(tmp, what = "raw", n = size)
+    blob <- .serialize_raster_blob(x, filetype)
 
     df <- data.frame(blob = I(list(blob)), stringsAsFactors = FALSE)
     names(df) <- column
