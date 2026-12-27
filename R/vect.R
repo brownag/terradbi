@@ -57,22 +57,40 @@ setMethod("vect", signature(x = "DBIConnection"),
                 is.na(crs))) {
             stop("Supply a coordinate reference system in 'crs'.", call. = FALSE)
         }
+        is_geopackage <- FALSE
         if (named_layer) {
             if (!is.character(layer) || length(layer) != 1L ||
                 is.na(layer) || !nzchar(layer)) {
-                stop("Supply a single GeoPackage feature layer name in 'layer'.",
+                stop("Supply a single feature layer name in 'layer'.",
                     call. = FALSE)
             }
-            metadata <- geopackage_layer(x, layer)
-            if (!is.null(geom) && geom != metadata$geom) {
-                stop("'geom' must match the registered geometry column '",
-                    metadata$geom, "'.", call. = FALSE)
+            if (inherits(x, "SQLiteConnection")) {
+                is_geopackage <- TRUE
+                metadata <- geopackage_layer(x, layer)
+                if (!is.null(geom) && geom != metadata$geom) {
+                    stop("'geom' must match the registered geometry column '",
+                        metadata$geom, "'.", call. = FALSE)
+                }
+            } else if (inherits(x, "duckdb_connection")) {
+                metadata <- duckdb_layer(x, layer, geom = geom)
+            } else if (inherits(x, "PqConnection")) {
+                metadata <- postgis_layer(x, layer, geom = geom)
+            } else {
+                stop("Unsupported connection class '",
+                    paste(class(x), collapse = "/"),
+                    "' for named layers. Supported drivers are RSQLite ",
+                    "(GeoPackage), DuckDB, and PostGIS; use 'query' for ",
+                    "arbitrary DBI connections.", call. = FALSE)
             }
             geom <- metadata$geom
             if (missing(crs)) {
                 crs <- metadata$crs
             }
-            query <- paste("SELECT * FROM", DBI::dbQuoteIdentifier(x, layer))
+            query <- if (!is.null(metadata$query)) {
+                metadata$query
+            } else {
+                paste("SELECT * FROM", DBI::dbQuoteIdentifier(x, layer))
+            }
         }
 
         result <- DBI::dbGetQuery(x, query)
@@ -101,12 +119,12 @@ setMethod("vect", signature(x = "DBIConnection"),
         features <- terra::vect()
         if (nrow(result) > 0L) {
             column_values <- result[[geometry]]
-            wkb <- if (!named_layer && is.character(column_values)) {
+            wkb <- if (!is_geopackage && is.character(column_values)) {
                 decode_hex_wkb(column_values, geom)
             } else {
                 as.list(column_values)
             }
-            features <- decode_query_geometries(wkb, geom, named_layer)
+            features <- decode_query_geometries(wkb, geom, is_geopackage)
         }
         if (nrow(features) != nrow(result)) {
             stop("WKB conversion did not produce one feature per query row.",
@@ -120,14 +138,14 @@ setMethod("vect", signature(x = "DBIConnection"),
     }
 )
 
-decode_query_geometries <- function(wkb, column, named_layer) {
+decode_query_geometries <- function(wkb, column, is_geopackage) {
     is_raw <- vapply(wkb, is.raw, logical(1L))
     lens <- lengths(wkb)
     if (all(is_raw & lens > 0L)) {
-        payloads <- if (named_layer) {
+        payloads <- if (is_geopackage) {
             strip_geopackage_headers(wkb, lens)
         } else {
-            wkb
+            strip_ewkb_srids(wkb, lens)
         }
         if (!is.null(payloads)) {
             families <- wkb_header_families(payloads)
@@ -144,7 +162,7 @@ decode_query_geometries <- function(wkb, column, named_layer) {
     }
 
     rows <- lapply(seq_along(wkb), function(row) {
-        decode_query_geometry(wkb[[row]], column, row, named_layer)
+        decode_query_geometry(wkb[[row]], column, row, is_geopackage)
     })
     families <- vapply(rows, terra::geomtype, character(1L))
     mismatch <- match(TRUE, families != families[1L], nomatch = 0L)
@@ -213,7 +231,51 @@ wkb_header_families <- function(wkb) {
     c(1L, 2L, 3L, 1L, 2L, 3L)[lo %% 1000L]
 }
 
-decode_query_geometry <- function(value, column, row, named_layer) {
+strip_ewkb_srids <- function(wkb, lens) {
+    if (any(lens < 5L)) {
+        return(wkb)
+    }
+    hdr <- vapply(wkb, `[`, raw(5L), 1:5)
+    bo <- as.integer(hdr[1L, ])
+    is_le <- bo == 1L
+    is_be <- bo == 0L
+    hi <- integer(length(wkb))
+    if (any(is_le)) {
+        hi[is_le] <- as.integer(hdr[5L, is_le])
+    }
+    if (any(is_be)) {
+        hi[is_be] <- as.integer(hdr[2L, is_be])
+    }
+    has_srid <- bitwAnd(hi, 0x20L) != 0L & lens >= 9L
+    if (!any(has_srid)) {
+        return(wkb)
+    }
+    lapply(seq_along(wkb), function(i) {
+        if (!has_srid[i]) {
+            return(wkb[[i]])
+        }
+        strip_ewkb_srid(wkb[[i]])
+    })
+}
+
+strip_ewkb_srid <- function(value) {
+    if (length(value) < 9L) {
+        return(value)
+    }
+    bo <- as.integer(value[1L])
+    flag_idx <- if (bo == 1L) 5L else if (bo == 0L) 2L else 0L
+    if (flag_idx == 0L) {
+        return(value)
+    }
+    hi <- as.integer(value[flag_idx])
+    if (bitwAnd(hi, 0x20L) == 0L) {
+        return(value)
+    }
+    value[flag_idx] <- as.raw(bitwAnd(hi, 0xDFL))
+    value[-c(6L, 7L, 8L, 9L)]
+}
+
+decode_query_geometry <- function(value, column, row, is_geopackage) {
     location <- paste0("WKB column '", column, "', result row ", row, ": ")
     if (is.null(value) ||
         (is.atomic(value) && length(value) == 1L && is.na(value))) {
@@ -224,8 +286,10 @@ decode_query_geometry <- function(value, column, row, named_layer) {
         stop(location, "expected a nonempty raw blob containing standard WKB.",
             call. = FALSE)
     }
-    if (named_layer) {
+    if (is_geopackage) {
         value <- strip_geopackage_header(value, location)
+    } else {
+        value <- strip_ewkb_srid(value)
     }
     feature <- tryCatch(terra::vect(list(value), crs = ""), error = function(e) {
         stop(location, "return standard WKB: ", conditionMessage(e), call. = FALSE)
