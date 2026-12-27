@@ -4,11 +4,12 @@ Version: 0.0.0.9000
 Authors@R:
     person("Andrew", "Brown", , "brown.andrewg@gmail.com", role = c("aut", "cre"),
            comment = c(ORCID = "0000-0002-4565-533X"))
-Description: Extends 'terra' to read spatial vectors from existing 'DBI'
-    connections. Converts query results containing Well-Known Binary
-    geometries into spatial vectors with their associated attributes.
-    Reads named raster tables and appends new raster tables in existing
-    GeoPackages through open 'RSQLite' connections.
+Description: Extends 'terra' to read spatial vectors and rasters from
+    existing 'DBI' connections. Converts query results containing Well-Known
+    Binary geometries into spatial vectors with their associated attributes,
+    decodes query-backed raster BLOBs into memory, and reads named raster
+    tables or appends new raster tables in existing GeoPackages through open
+    'RSQLite' connections.
 License: MIT + file LICENSE
 Imports:
     DBI,

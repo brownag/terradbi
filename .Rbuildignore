@@ -1,2 +1,5 @@
+^\.github$
+^AGENTS\.md$
+^docs$
 ^planning$
 ^terra-dbi\.pdf$
