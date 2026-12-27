@@ -1,3 +1,27 @@
+.geopackage_require_tiles <- function(conn, layer, tables = NULL,
+    allow_missing = FALSE) {
+    if (is.null(tables)) {
+        tables <- DBI::dbGetQuery(conn,
+            "SELECT name FROM main.sqlite_master WHERE type = 'table'")$name
+    }
+    if (!(layer %in% tables)) {
+        if (allow_missing) {
+            return(invisible(NULL))
+        }
+        stop("GeoPackage raster table '", layer,
+            "' is missing or incomplete (no tiles).", call. = FALSE)
+    }
+    quoted_layer <- DBI::dbQuoteIdentifier(conn, layer)
+    tiles <- DBI::dbGetQuery(conn,
+        paste0("SELECT 1 FROM main.", quoted_layer, " LIMIT 1"))
+    if (nrow(tiles) == 0L) {
+        stop("GeoPackage raster table '", layer,
+            "' contains no tiles (empty or incomplete raster layer).",
+            call. = FALSE)
+    }
+    invisible(NULL)
+}
+
 #' Read a named GeoPackage raster from a DBI connection
 #'
 #' After loading terradbi, call [terra::rast()] with an open RSQLite
@@ -43,6 +67,7 @@ setMethod("rast", signature(x = "DBIConnection"),
             stop("No registered GeoPackage raster table named '", layer,
                 "'. Check the exact raster table name.", call. = FALSE)
         }
+        .geopackage_require_tiles(x, layer, tables = tables, allow_missing = TRUE)
 
         tryCatch(terra::rast(path, opts = paste0("TABLE=", layer)),
             error = function(e) {

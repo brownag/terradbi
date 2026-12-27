@@ -101,6 +101,7 @@ setMethod("writeRaster", signature(x = "SpatRaster", filename = "DBIConnection")
         terra::writeRaster(x, path, overwrite = FALSE, filetype = "GPKG",
             datatype = datatype,
             gdal = c(paste0("RASTER_TABLE=", layer), "APPEND_SUBDATASET=YES"))
+        .geopackage_require_tiles(filename, layer)
         if (datatype == "INT1U" && bands %in% 1L:3L) {
             .geopackage_set_band_count(filename, layer, bands)
         }

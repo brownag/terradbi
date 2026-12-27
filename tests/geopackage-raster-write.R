@@ -217,6 +217,56 @@ if (requireNamespace("RSQLite", quietly = TRUE)) {
         stopifnot(DBI::dbIsValid(conn))
         message("GeoPackage raster append and rejection assertions passed.")
     })
+
+    local({
+        write_error <- function(expr) {
+            error <- tryCatch(expr, error = identity)
+            stopifnot(inherits(error, "error"))
+            conditionMessage(error)
+        }
+
+        directory <- tempfile("geopackage zero tile write ")
+        dir.create(directory)
+        on.exit(unlink(directory, recursive = TRUE))
+        path <- file.path(directory, "zero_tile_write.gpkg")
+
+        seed <- terra::rast(nrows = 2L, ncols = 3L, xmin = 0, xmax = 3,
+            ymin = 0, ymax = 2, crs = "EPSG:4326", vals = seq_len(6L))
+        terra::writeRaster(seed, path, filetype = "GPKG", datatype = "FLT4S",
+            gdal = "RASTER_TABLE=seed")
+        terra::writeRaster(seed, path, filetype = "GPKG", datatype = "FLT4S",
+            gdal = c("RASTER_TABLE=broken_empty", "APPEND_SUBDATASET=YES"))
+
+        conn <- DBI::dbConnect(RSQLite::SQLite(), path)
+        on.exit(DBI::dbDisconnect(conn), add = TRUE, after = FALSE)
+        DBI::dbExecute(conn, "DELETE FROM main.broken_empty")
+
+        all_na <- terra::rast(nrows = 2L, ncols = 3L, xmin = 0, xmax = 3,
+            ymin = 0, ymax = 2, crs = "EPSG:4326", vals = NA_real_)
+        stopifnot(
+            grepl("already exists", write_error(
+                terra::writeRaster(seed, conn, layer = "broken_empty"))),
+            grepl("contains no tiles|empty or incomplete", write_error(
+                terra::rast(conn, layer = "broken_empty"))),
+            grepl("contains no tiles|empty or incomplete", write_error(
+                terra::writeRaster(all_na, conn, layer = "all_na_flt"))),
+            grepl("contains no tiles|empty or incomplete", write_error(
+                terra::rast(conn, layer = "all_na_flt"))),
+            identical(as.numeric(terra::values(terra::rast(conn, layer = "seed"))),
+                as.numeric(terra::values(seed))),
+            DBI::dbIsValid(conn)
+        )
+        if ("gpkg_metadata_reference" %in% DBI::dbListTables(conn) &&
+            "gpkg_metadata" %in% DBI::dbListTables(conn)) {
+            meta_rows <- DBI::dbGetQuery(conn, paste(
+                "SELECT r.table_name FROM main.gpkg_metadata_reference r",
+                "JOIN main.gpkg_metadata m ON r.md_file_id = m.id",
+                "WHERE r.table_name = 'all_na_flt'",
+                "AND m.metadata LIKE '%key=\"BAND_COUNT\"%'"))
+            stopifnot(nrow(meta_rows) == 0L)
+        }
+        message("GeoPackage 0-tile write rejection assertions passed.")
+    })
 } else {
     message("Skipping GeoPackage raster write assertions: RSQLite is unavailable.")
 }

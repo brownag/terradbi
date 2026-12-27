@@ -140,6 +140,64 @@ if (requireNamespace("RSQLite", quietly = TRUE)) {
         )
         message("GeoPackage 1-4 band INT1U round-trip assertions passed.")
     })
+
+    local({
+        read_error <- function(expr) {
+            error <- tryCatch(expr, error = identity)
+            stopifnot(inherits(error, "error"))
+            conditionMessage(error)
+        }
+
+        directory <- tempfile("geopackage empty tiles ")
+        dir.create(directory)
+        on.exit(unlink(directory, recursive = TRUE))
+        path <- file.path(directory, "empty_tiles.gpkg")
+
+        seed <- terra::rast(nrows = 2L, ncols = 3L, xmin = 0, xmax = 3,
+            ymin = 0, ymax = 2, crs = "EPSG:4326", vals = seq_len(6L))
+        terra::writeRaster(seed, path, filetype = "GPKG", datatype = "FLT4S",
+            gdal = "RASTER_TABLE=seed")
+        terra::writeRaster(seed, path, filetype = "GPKG", datatype = "FLT4S",
+            gdal = c("RASTER_TABLE=empty_tiles", "APPEND_SUBDATASET=YES"))
+
+        conn <- DBI::dbConnect(RSQLite::SQLite(), path)
+        DBI::dbExecute(conn, "DELETE FROM main.empty_tiles")
+
+        special_layer <- "empty; DROP TABLE seed; --"
+        DBI::dbExecute(conn, paste(
+            "INSERT INTO main.gpkg_contents",
+            "(table_name, data_type, identifier, srs_id)",
+            "VALUES (?, 'tiles', ?, 4326)"),
+            params = list(special_layer, special_layer))
+        DBI::dbExecute(conn, paste(
+            "INSERT INTO main.gpkg_tile_matrix_set",
+            "(table_name, srs_id, min_x, min_y, max_x, max_y)",
+            "VALUES (?, 4326, 0, 0, 3, 2)"),
+            params = list(special_layer))
+        DBI::dbExecute(conn, paste0(
+            "CREATE TABLE main.", DBI::dbQuoteIdentifier(conn, special_layer),
+            " (id INTEGER PRIMARY KEY, zoom_level INTEGER, tile_column INTEGER,",
+            " tile_row INTEGER, tile_data BLOB)"))
+        DBI::dbDisconnect(conn)
+
+        before <- unname(tools::md5sum(path))
+        conn <- DBI::dbConnect(RSQLite::SQLite(), path)
+        on.exit(DBI::dbDisconnect(conn), add = TRUE, after = FALSE)
+        DBI::dbExecute(conn, "CREATE TEMP TABLE empty_tiles (id INTEGER)")
+        DBI::dbExecute(conn, "INSERT INTO TEMP.empty_tiles VALUES (1)")
+
+        stopifnot(
+            grepl("contains no tiles|empty or incomplete",
+                read_error(terra::rast(conn, layer = "empty_tiles"))),
+            grepl("contains no tiles|empty or incomplete",
+                read_error(terra::rast(conn, layer = special_layer))),
+            identical(as.numeric(terra::values(terra::rast(conn, layer = "seed"))),
+                as.numeric(terra::values(seed))),
+            identical(unname(tools::md5sum(path)), before),
+            DBI::dbIsValid(conn)
+        )
+        message("GeoPackage 0-tile raster rejection assertions passed.")
+    })
 } else {
     message("Skipping GeoPackage raster assertions: RSQLite is unavailable.")
 }
