@@ -23,14 +23,6 @@
     }
 }
 
-.validate_geom_arg <- function(geom) {
-    if (!is.null(geom) && (!is.character(geom) || length(geom) != 1L ||
-        is.na(geom) || !nzchar(geom))) {
-        stop("Supply the name of the geometry column in 'geom'.", call. = FALSE)
-    }
-    invisible(TRUE)
-}
-
 .select_geometry_column <- function(geom_cols, geom, layer, driver_label) {
     if (is.null(geom)) {
         if (length(geom_cols) == 0L) {
@@ -99,7 +91,6 @@ duckdb_ensure_spatial <- function(conn) {
 duckdb_layer <- function(conn, layer, geom = NULL) {
     .validate_open_dbi(conn, "DuckDB")
     parsed <- .parse_layer_name(layer)
-    .validate_geom_arg(geom)
     duckdb_ensure_spatial(conn)
 
     schema_cond <- if (is.null(parsed$schema)) {

@@ -56,13 +56,11 @@ local({
 
 # 2. PostGIS dispatch via mock PqConnection
 local({
-    created_pq <- FALSE
     if (!methods::isClass("PqConnection")) {
         methods::setClass("PqConnection",
             slots = c(state = "environment"),
             contains = "DBIConnection"
         )
-        created_pq <- TRUE
         on.exit(methods::removeClass("PqConnection"), add = TRUE)
         mock_class <- "PqConnection"
     } else {
@@ -80,7 +78,6 @@ local({
     methods::setMethod("dbGetQuery",
         methods::signature(conn = mock_class, statement = "character"),
         function(conn, statement, ...) {
-            conn@state$queries <- c(conn@state$queries, statement)
             conn@state$query_handler(statement)
         }
     )
@@ -102,7 +99,6 @@ local({
     make_pq_mock <- function(query_handler, fields, valid = TRUE) {
         st <- new.env(parent = emptyenv())
         st$valid <- valid
-        st$queries <- character()
         st$query_handler <- query_handler
         st$fields <- fields
         methods::new(mock_class, state = st)

@@ -203,7 +203,5 @@ setMethod("writeVector", signature(x = "SpatVector", filename = "DBIConnection")
     )
     DBI::dbExecute(filename, sql)
 
-    meta <- duckdb_layer(filename, layer, geom = geom_col)
-    invisible(terra::vect(filename, query = meta$query, geom = meta$geom,
-        crs = meta$crs))
+    invisible(terra::vect(filename, layer = layer, geom = geom_col))
 }

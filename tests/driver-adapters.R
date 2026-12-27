@@ -41,7 +41,6 @@ local({
     methods::setMethod("dbGetQuery",
         methods::signature(conn = "TerradbiMockAdapterConn", statement = "character"),
         function(conn, statement, ...) {
-            conn@state$queries <- c(conn@state$queries, statement)
             conn@state$query_handler(statement)
         }
     )
@@ -68,7 +67,6 @@ local({
         st$valid <- valid
         st$fail_execute <- fail_execute
         st$executed <- character()
-        st$queries <- character()
         st$query_handler <- query_handler
         st$fields <- fields
         methods::new("TerradbiMockAdapterConn", state = st)
@@ -92,12 +90,6 @@ local({
             "single layer name")
         expect_error_match(terradbi:::postgis_layer(open_conn, bad_layer),
             "single layer name")
-    }
-    for (bad_geom in list("", NA_character_, c("a", "b"), 1L)) {
-        expect_error_match(terradbi:::duckdb_layer(open_conn, "pts", geom = bad_geom),
-            "geometry column in 'geom'")
-        expect_error_match(terradbi:::postgis_layer(open_conn, "pts", geom = bad_geom),
-            "geometry column in 'geom'")
     }
 
     # duckdb_ensure_spatial() fails cleanly and never runs INSTALL spatial
@@ -128,10 +120,16 @@ local({
                 return(data.frame(geom = c("geom1", "geom2"), srid = c(4326L, 3857L),
                     stringsAsFactors = FALSE))
             }
+            if (grepl("f_table_schema = current_schema\\(\\) AND f_table_name = 'mixed_spatial'", sql)) {
+                return(data.frame(geom = "geom", srid = 3857L, stringsAsFactors = FALSE))
+            }
             return(data.frame(geom = character(), srid = integer(), stringsAsFactors = FALSE))
         }
         if (grepl("FROM geography_columns", sql, fixed = TRUE)) {
             if (grepl("f_table_schema = 'global' AND f_table_name = 'tracks'", sql)) {
+                return(data.frame(geom = "geog", srid = 4326L, stringsAsFactors = FALSE))
+            }
+            if (grepl("f_table_schema = current_schema\\(\\) AND f_table_name = 'mixed_spatial'", sql)) {
                 return(data.frame(geom = "geog", srid = 4326L, stringsAsFactors = FALSE))
             }
             return(data.frame(geom = character(), srid = integer(), stringsAsFactors = FALSE))
@@ -148,6 +146,7 @@ local({
             "public.nosrid" = c("id", "geom"),
             "public.nasrid" = c("id", "geom"),
             "public.multi" = c("id", "geom1", "geom2", "label"),
+            "public.mixed_spatial" = c("id", "geom", "geog", "label"),
             "global.tracks" = c("track_id", "geog", "vessel")
         )
     )
@@ -191,6 +190,23 @@ local({
         identical(pg_multi$crs, "EPSG:3857"),
         identical(pg_multi$query,
             'SELECT "id", ST_AsEWKB("geom2") AS "geom2", "label" FROM "multi"')
+    )
+
+    expect_error_match(terradbi:::postgis_layer(pg_conn, "mixed_spatial"),
+        "multiple geometry columns.*Specify 'geom'")
+    pg_mixed_geom <- terradbi:::postgis_layer(pg_conn, "mixed_spatial", geom = "geom")
+    stopifnot(
+        identical(pg_mixed_geom$geom, "geom"),
+        identical(pg_mixed_geom$crs, "EPSG:3857"),
+        identical(pg_mixed_geom$query,
+            'SELECT "id", ST_AsEWKB("geom") AS "geom", "label" FROM "mixed_spatial"')
+    )
+    pg_mixed_geog <- terradbi:::postgis_layer(pg_conn, "mixed_spatial", geom = "geog")
+    stopifnot(
+        identical(pg_mixed_geog$geom, "geog"),
+        identical(pg_mixed_geog$crs, "EPSG:4326"),
+        identical(pg_mixed_geog$query,
+            'SELECT "id", ST_AsEWKB(CAST("geog" AS geometry)) AS "geog", "label" FROM "mixed_spatial"')
     )
 
     expect_error_match(terradbi:::postgis_layer(pg_conn, "missing_table"),

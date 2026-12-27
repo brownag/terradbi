@@ -98,9 +98,7 @@ if (duckdb_spatial_available()) {
         on.exit(DBI::dbDisconnect(conn, shutdown = TRUE), add = TRUE)
 
         read_duck_layer <- function(layer, geom = NULL) {
-            meta <- terradbi:::duckdb_layer(conn, layer, geom = geom)
-            terra::vect(conn, query = meta$query, geom = meta$geom,
-                crs = meta$crs)
+            terra::vect(conn, layer = layer, geom = geom)
         }
 
         check_vector <- function(actual, reference, key = NULL) {

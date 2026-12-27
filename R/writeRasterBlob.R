@@ -58,8 +58,10 @@ writeRasterBlob <- function(x, conn, table, column = "rast",
             call. = FALSE)
     }
 
-    tmp <- tempfile()
-    on.exit(unlink(tmp), add = TRUE)
+    tmp_dir <- tempfile("terradbi_blob_")
+    dir.create(tmp_dir)
+    on.exit(unlink(tmp_dir, recursive = TRUE), add = TRUE)
+    tmp <- file.path(tmp_dir, "raster")
     terra::writeRaster(x, tmp, filetype = filetype, overwrite = TRUE)
     size <- file.info(tmp)$size
     if (is.na(size) || size <= 0) {

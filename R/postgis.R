@@ -1,7 +1,6 @@
 postgis_layer <- function(conn, layer, geom = NULL) {
     .validate_open_dbi(conn, "PostGIS")
     parsed <- .parse_layer_name(layer)
-    .validate_geom_arg(geom)
 
     schema_cond <- if (is.null(parsed$schema)) {
         "f_table_schema = current_schema()"
@@ -18,20 +17,17 @@ postgis_layer <- function(conn, layer, geom = NULL) {
     geom_meta <- DBI::dbGetQuery(conn, geom_sql)
     geom_meta$is_geography <- rep(FALSE, nrow(geom_meta))
 
-    meta <- geom_meta
-    if (nrow(geom_meta) == 0L || (!is.null(geom) && !(geom %in% geom_meta$geom))) {
-        geog_sql <- paste(
-            "SELECT f_geography_column AS geom, srid",
-            "FROM geography_columns",
-            "WHERE", schema_cond, "AND", table_cond
-        )
-        geog_meta <- tryCatch(
-            DBI::dbGetQuery(conn, geog_sql),
-            error = function(e) data.frame(geom = character(), srid = integer())
-        )
-        geog_meta$is_geography <- rep(TRUE, nrow(geog_meta))
-        meta <- rbind(geom_meta, geog_meta)
-    }
+    geog_sql <- paste(
+        "SELECT f_geography_column AS geom, srid",
+        "FROM geography_columns",
+        "WHERE", schema_cond, "AND", table_cond
+    )
+    geog_meta <- tryCatch(
+        DBI::dbGetQuery(conn, geog_sql),
+        error = function(e) data.frame(geom = character(), srid = integer())
+    )
+    geog_meta$is_geography <- rep(TRUE, nrow(geog_meta))
+    meta <- rbind(geom_meta, geog_meta)
 
     if (nrow(meta) == 0L) {
         stop("Expected a registered PostGIS layer named '", layer,
