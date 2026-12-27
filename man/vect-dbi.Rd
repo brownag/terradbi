@@ -12,11 +12,12 @@
 
 \item{query}{A single SQL query to execute on \code{x}.}
 
-\item{geom}{The exact name of the query result column containing WKB.
-If omitted or \code{NULL}, the query must return exactly one candidate:
-a blob column or a list column containing raw values and optional \code{NULL}s.
-For a named layer, \code{geom} must be omitted, \code{NULL}, or the registered
-geometry column name.}
+\item{geom}{The exact name of the query result column containing WKB or
+hex-encoded WKB/EWKB. If omitted or \code{NULL}, the query must return exactly
+one candidate raw column: a blob column or a list column containing raw
+values and optional \code{NULL}s; hex-encoded character columns must be named
+explicitly. For a named layer, \code{geom} must be omitted, \code{NULL}, or the
+registered geometry column name.}
 
 \item{crs}{The coordinate reference system of the input geometries, as
 accepted by \code{\link[terra:vect]{terra::vect()}}. Required for queries. For a named layer,
@@ -32,15 +33,18 @@ A \code{SpatVector} with one feature per result row.
 \description{
 After loading terradbi, call \code{\link[terra:vect]{terra::vect()}} with an open database
 connection and exactly one of \code{query} or \code{layer}. A query must return a
-column of standard Well-Known Binary (WKB) geometries as raw blobs. A named
-layer uses its registered GeoPackage geometry column. The remaining columns,
-including any feature ID, become attributes. Use \verb{ORDER BY} to specify query
-row order; named-layer order is unspecified. The connection remains open.
+column of standard Well-Known Binary (WKB) geometries as raw blobs, or (when
+named in \code{geom}) a character column of hex-encoded WKB or EWKB strings
+(plain hexadecimal or prefixed with \verb{0x}, \verb{0X}, or \verb{\\x}). A named layer uses
+its registered GeoPackage geometry column. The remaining columns, including
+any feature ID, become attributes. Use \verb{ORDER BY} to specify query row
+order; named-layer order is unspecified. The connection remains open.
 }
 \details{
 A zero-row result returns an empty vector with the input CRS and the
 attribute columns; its geometry type is unknown. Typed empty WKB is kept
 as an empty feature when all rows have the same geometry family. SQL \code{NULL},
-incompatible geometry families, and WKB that terra cannot decode are
-rejected. Validation uses terra's decoder, which may accept trailing bytes.
+empty or invalid hex strings, incompatible geometry families, and WKB that
+terra cannot decode are rejected. Validation uses terra's decoder, which may
+accept trailing bytes.
 }

@@ -1,8 +1,87 @@
 # terradbi
 
 terradbi connects terra's spatial API to open DBI connections. It reads
-vectors from queries that return Well-Known Binary geometries and reads
-or appends named raster tables in GeoPackages.
+vectors from SQL queries returning Well-Known Binary (raw or hex-encoded
+WKB/EWKB) geometries or named GeoPackage feature layers, appends or replaces
+named GeoPackage vector layers, and reads or appends named raster tables and
+query-backed raster BLOBs.
+
+## Read vectors from raw or hex-encoded WKB/EWKB queries
+
+`terra::vect(conn, query = ..., crs = ...)` reads a `SpatVector` from any
+DBI query returning Well-Known Binary geometries. Raw blob columns are
+auto-detected when `geom` is omitted; character columns containing
+hex-encoded WKB or EWKB (plain hexadecimal or prefixed with `0x`, `0X`, or
+`\x`) are decoded when named explicitly in `geom`.
+
+```r
+library(terradbi)
+
+local({
+    conn <- DBI::dbConnect(RSQLite::SQLite(), ":memory:")
+    on.exit(DBI::dbDisconnect(conn))
+
+    DBI::dbExecute(conn, "CREATE TABLE pts (id INTEGER, geom_hex TEXT)")
+    DBI::dbExecute(conn, "INSERT INTO pts VALUES (1, '0101000000000000000000f03f0000000000000040')")
+    DBI::dbExecute(conn, "INSERT INTO pts VALUES (2, '0x010100000000000000000008400000000000001040')")
+
+    v <- terra::vect(
+        conn,
+        query = "SELECT id, geom_hex FROM pts ORDER BY id",
+        geom = "geom_hex",
+        crs = "EPSG:4326"
+    )
+
+    stopifnot(
+        inherits(v, "SpatVector"),
+        nrow(v) == 2L,
+        identical(v$id, 1:2),
+        identical(terra::geom(v, wkt = TRUE), c("POINT (1 2)", "POINT (3 4)"))
+    )
+})
+```
+
+## Append or replace a GeoPackage vector layer
+
+`terra::writeVector(x, conn, layer = ..., overwrite = FALSE)` writes a
+`SpatVector` to an existing, file-backed GeoPackage over an open `RSQLite`
+connection and invisibly returns `terra::vect(conn, layer = layer)`.
+
+```r
+library(terradbi)
+
+local({
+    path <- tempfile(fileext = ".gpkg")
+    on.exit(unlink(path))
+
+    pts1 <- terra::vect("POINT (1 2)", crs = "EPSG:4326")
+    terra::writeVector(pts1, path, layer = "base_pts", filetype = "GPKG")
+
+    conn <- DBI::dbConnect(RSQLite::SQLite(), path)
+    on.exit(DBI::dbDisconnect(conn), add = TRUE, after = FALSE)
+
+    pts2 <- terra::vect("POINT (3 4)", crs = "EPSG:4326")
+    terra::writeVector(pts2, conn, layer = "extra_pts")
+
+    # Replace an existing layer without disturbing other layers
+    pts2_updated <- terra::vect("POINT (5 6)", crs = "EPSG:4326")
+    terra::writeVector(pts2_updated, conn, layer = "extra_pts", overwrite = TRUE)
+
+    read_back <- terra::vect(conn, layer = "extra_pts")
+    stopifnot(
+        nrow(read_back) == 1L,
+        identical(terra::geom(read_back, wkt = TRUE), "POINT (5 6)")
+    )
+})
+```
+
+By default (`overwrite = FALSE`), `writeVector()` rejects collisions with
+existing SQLite objects or GeoPackage layers (including names differing only
+in ASCII letter case). Setting `overwrite = TRUE` replaces only the target
+layer. Like `writeRaster()`, `writeVector()` writes via GDAL outside DBI
+transactions (finish open DBI transactions beforehand) and serializes
+concurrent `terradbi` writes on the same file with the `<path>.terradbi.lock`
+advisory directory lock (5-second timeout).
 
 ## Append and read back a GeoPackage raster
 

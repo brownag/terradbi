@@ -2,24 +2,28 @@
 #'
 #' After loading terradbi, call [terra::vect()] with an open database
 #' connection and exactly one of `query` or `layer`. A query must return a
-#' column of standard Well-Known Binary (WKB) geometries as raw blobs. A named
-#' layer uses its registered GeoPackage geometry column. The remaining columns,
-#' including any feature ID, become attributes. Use `ORDER BY` to specify query
-#' row order; named-layer order is unspecified. The connection remains open.
+#' column of standard Well-Known Binary (WKB) geometries as raw blobs, or (when
+#' named in `geom`) a character column of hex-encoded WKB or EWKB strings
+#' (plain hexadecimal or prefixed with `0x`, `0X`, or `\x`). A named layer uses
+#' its registered GeoPackage geometry column. The remaining columns, including
+#' any feature ID, become attributes. Use `ORDER BY` to specify query row
+#' order; named-layer order is unspecified. The connection remains open.
 #'
 #' A zero-row result returns an empty vector with the input CRS and the
 #' attribute columns; its geometry type is unknown. Typed empty WKB is kept
 #' as an empty feature when all rows have the same geometry family. SQL `NULL`,
-#' incompatible geometry families, and WKB that terra cannot decode are
-#' rejected. Validation uses terra's decoder, which may accept trailing bytes.
+#' empty or invalid hex strings, incompatible geometry families, and WKB that
+#' terra cannot decode are rejected. Validation uses terra's decoder, which may
+#' accept trailing bytes.
 #'
 #' @param x An open [DBI connection][DBI::DBIConnection-class].
 #' @param query A single SQL query to execute on `x`.
-#' @param geom The exact name of the query result column containing WKB.
-#'   If omitted or `NULL`, the query must return exactly one candidate:
-#'   a blob column or a list column containing raw values and optional `NULL`s.
-#'   For a named layer, `geom` must be omitted, `NULL`, or the registered
-#'   geometry column name.
+#' @param geom The exact name of the query result column containing WKB or
+#'   hex-encoded WKB/EWKB. If omitted or `NULL`, the query must return exactly
+#'   one candidate raw column: a blob column or a list column containing raw
+#'   values and optional `NULL`s; hex-encoded character columns must be named
+#'   explicitly. For a named layer, `geom` must be omitted, `NULL`, or the
+#'   registered geometry column name.
 #' @param crs The coordinate reference system of the input geometries, as
 #'   accepted by [terra::vect()]. Required for queries. For a named layer,
 #'   defaults to the GeoPackage CRS definition, or an unknown CRS if undefined.

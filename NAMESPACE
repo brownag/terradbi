@@ -3,10 +3,12 @@
 exportMethods(rast)
 exportMethods(vect)
 exportMethods(writeRaster)
+exportMethods(writeVector)
 importClassesFrom(DBI,DBIConnection)
 importFrom(methods,setMethod)
 importFrom(terra,
   rast,
   vect,
-  writeRaster
+  writeRaster,
+  writeVector
 )
