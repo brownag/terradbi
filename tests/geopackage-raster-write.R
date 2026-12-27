@@ -165,24 +165,54 @@ if (requireNamespace("RSQLite", quietly = TRUE)) {
             check_seed()
         }
 
-        expected <- make_int1u(4L)
-        layer <- "multiband"
-        written <- terra::writeRaster(expected, conn, layer = layer,
-            datatype = "INT1U")
-        layers <- stored_layers()
-        stopifnot(length(layers) == 2L, layer %in% layers,
-            identical(layers, c(layer, "seed")),
-            identical(unname(tools::md5sum(path)) != before, TRUE),
-            DBI::dbIsValid(conn))
-        check_raster(written, expected)
-        readback <- terra::rast(conn, layer = layer)
-        stopifnot(identical(terra::nlyr(readback), 4))
-        check_raster(readback, expected)
-        for (band in seq_len(4L)) {
-            stopifnot(identical(
-                as.numeric(terra::values(readback[[band]])),
-                as.numeric(terra::values(expected[[band]]))))
+        DBI::dbExecute(conn, "CREATE TEMP TABLE gpkg_metadata (irrelevant INTEGER)")
+        DBI::dbExecute(conn,
+            "CREATE TEMP TABLE gpkg_metadata_reference (irrelevant INTEGER)")
+
+        expected_layers <- "seed"
+        for (bands in seq_len(4L)) {
+            expected <- make_int1u(bands)
+            layer <- if (bands == 4L) "multiband" else paste0("int1u_", bands)
+            written <- terra::writeRaster(expected, conn, layer = layer,
+                datatype = "INT1U")
+            expected_layers <- sort(c(expected_layers, layer))
+            layers <- stored_layers()
+            stopifnot(identical(layers, expected_layers),
+                identical(unname(tools::md5sum(path)) != before, TRUE),
+                DBI::dbIsValid(conn))
+            check_raster(written, expected)
+            readback <- terra::rast(conn, layer = layer)
+            stopifnot(identical(terra::nlyr(readback), as.numeric(bands)),
+                identical(terra::datatype(readback), rep("INT1U", bands)))
+            check_raster(readback, expected)
+            for (band in seq_len(bands)) {
+                stopifnot(identical(
+                    as.numeric(terra::values(readback[[band]])),
+                    as.numeric(terra::values(expected[[band]]))))
+            }
+            check_seed()
         }
+
+        for (dt in c("INT2S", "INT2U")) {
+            single <- terra::rast(nrows = 2L, ncols = 3L, xmin = 0, xmax = 3,
+                ymin = 0, ymax = 2, crs = "EPSG:4326",
+                vals = if (dt == "INT2S") -2L:3L else 1001L:1006L)
+            dt_layer <- paste0("single_", tolower(dt))
+            written_dt <- terra::writeRaster(single, conn, layer = dt_layer,
+                datatype = dt)
+            read_dt <- terra::rast(conn, layer = dt_layer)
+            check_raster(written_dt, single)
+            check_raster(read_dt, single)
+        }
+        band_count_rows <- DBI::dbGetQuery(conn, paste(
+            "SELECT r.table_name, m.metadata",
+            "FROM main.gpkg_metadata_reference r",
+            "JOIN main.gpkg_metadata m ON r.md_file_id = m.id",
+            "WHERE m.md_standard_uri = 'http://gdal.org'",
+            "AND m.metadata LIKE '%key=\"BAND_COUNT\"%'",
+            "ORDER BY r.table_name"))
+        stopifnot(identical(band_count_rows$table_name,
+            c("int1u_1", "int1u_2", "int1u_3")))
         check_seed()
         stopifnot(DBI::dbIsValid(conn))
         message("GeoPackage raster append and rejection assertions passed.")

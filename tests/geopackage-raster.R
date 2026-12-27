@@ -79,6 +79,67 @@ if (requireNamespace("RSQLite", quietly = TRUE)) {
         )
         message("GeoPackage raster assertions passed.")
     })
+
+    local({
+        directory <- tempfile("geopackage int1u bands ")
+        dir.create(directory)
+        on.exit(unlink(directory, recursive = TRUE))
+        path <- file.path(directory, "int1u_bands.gpkg")
+
+        seed <- terra::rast(nrows = 2L, ncols = 3L, xmin = 0, xmax = 3,
+            ymin = 0, ymax = 2, crs = "EPSG:4326", vals = seq_len(6L))
+        terra::writeRaster(seed, path, filetype = "GPKG", datatype = "FLT4S",
+            gdal = "RASTER_TABLE=seed")
+
+        conn <- DBI::dbConnect(RSQLite::SQLite(), path)
+        on.exit(DBI::dbDisconnect(conn), add = TRUE, after = FALSE)
+        DBI::dbExecute(conn, "CREATE TEMP TABLE gpkg_contents (irrelevant INTEGER)")
+        DBI::dbExecute(conn, "CREATE TEMP TABLE gpkg_tile_matrix_set (irrelevant INTEGER)")
+        DBI::dbExecute(conn, "CREATE TEMP TABLE gpkg_metadata (irrelevant INTEGER)")
+        DBI::dbExecute(conn,
+            "CREATE TEMP TABLE gpkg_metadata_reference (irrelevant INTEGER)")
+
+        for (bands in seq_len(4L)) {
+            expected <- terra::rast(nrows = 3L, ncols = 4L, nlyr = bands,
+                xmin = 10, xmax = 14, ymin = 20, ymax = 23, crs = "EPSG:3857")
+            band_vals <- unlist(lapply(seq_len(bands), function(b) {
+                as.numeric(b * 50L + seq_len(12L))
+            }))
+            terra::values(expected) <- band_vals
+            layer <- paste0("int1u_b", bands)
+            terra::writeRaster(expected, conn, layer = layer, datatype = "INT1U")
+
+            readback <- terra::rast(conn, layer = layer)
+            direct <- terra::rast(path, opts = paste0("TABLE=", layer))
+            for (actual in list(readback, direct)) {
+                stopifnot(
+                    inherits(actual, "SpatRaster"),
+                    !any(terra::inMemory(actual)),
+                    identical(terra::nlyr(actual), as.numeric(bands)),
+                    identical(terra::datatype(actual), rep("INT1U", bands)),
+                    identical(as.numeric(terra::values(actual)),
+                        as.numeric(terra::values(expected))),
+                    identical(as.vector(terra::ext(actual)),
+                        as.vector(terra::ext(expected))),
+                    terra::same.crs(actual, expected)
+                )
+                for (b in seq_len(bands)) {
+                    stopifnot(identical(
+                        as.numeric(terra::values(actual[[b]])),
+                        as.numeric(terra::values(expected[[b]]))
+                    ))
+                }
+            }
+        }
+        seed_read <- terra::rast(conn, layer = "seed")
+        stopifnot(
+            identical(terra::nlyr(seed_read), 1),
+            identical(as.numeric(terra::values(seed_read)),
+                as.numeric(terra::values(seed))),
+            DBI::dbIsValid(conn)
+        )
+        message("GeoPackage 1-4 band INT1U round-trip assertions passed.")
+    })
 } else {
     message("Skipping GeoPackage raster assertions: RSQLite is unavailable.")
 }

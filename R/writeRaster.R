@@ -19,16 +19,13 @@
 #' unchanged. No datatype inference is performed.
 #'
 #' `"INT1U"` values must be representable as Byte integers from 0 to 255;
-#' values outside that range are not coerced or otherwise adapted.
-#'
-#' When writing `"INT1U"`, the terra write path does not store GDAL's
-#' `BAND_COUNT` metadata. Default reads through `terra::rast(conn, layer =
-#' ...)` therefore open `"INT1U"` tables as four bands: only a four-band
-#' `"INT1U"` write round-trips band count, band order, and values exactly
-#' through that default reader. One- to three-band `"INT1U"` tiles store
-#' the written values but require an explicit GDAL `BAND_COUNT` open
-#' option to recover their exact band count; this package's reader does
-#' not expose that option.
+#' values outside that range are not coerced or otherwise adapted. For one-
+#' to three-band `"INT1U"` writes, `terradbi` records GDAL's `BAND_COUNT`
+#' metadata in `gpkg_metadata` so default reads through
+#' `terra::rast(conn, layer = ...)` round-trip exact band count, band order,
+#' values in 0–255, extent, and CRS for all one- to four-band `"INT1U"`
+#' tables. Multi-band `"INT1U"` GeoPackage tables do not preserve R `NA`
+#' as a separate `NoData` mask.
 #'
 #' @param x A `SpatRaster` containing values. Its band count must satisfy
 #'   the datatype contract: one band for `"FLT4S"`, `"INT2S"`, and
@@ -104,6 +101,9 @@ setMethod("writeRaster", signature(x = "SpatRaster", filename = "DBIConnection")
         terra::writeRaster(x, path, overwrite = FALSE, filetype = "GPKG",
             datatype = datatype,
             gdal = c(paste0("RASTER_TABLE=", layer), "APPEND_SUBDATASET=YES"))
+        if (datatype == "INT1U" && bands %in% 1L:3L) {
+            .geopackage_set_band_count(filename, layer, bands)
+        }
         invisible(terra::rast(filename, layer = layer))
     }
 )
