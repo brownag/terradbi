@@ -4,7 +4,14 @@ Use [terra](https://rspatial.org/terra/) to read and write spatial data through 
 
 ## Install
 
-From a checkout of this repository, run `R CMD INSTALL .`. Install the R driver for your database separately, then load `terradbi` to register its terra methods. You open and close the DBI connection.
+Install from GitHub with [remotes](https://remotes.r-lib.org/):
+
+```r
+# install.packages("remotes")
+remotes::install_github("brownag/terradbi")
+```
+
+Install the R driver for your database separately, then load `terradbi` to register its terra methods. You open and close the DBI connection.
 
 ## Choose an operation
 
