@@ -3,25 +3,36 @@
 \name{rast-dbi}
 \alias{rast-dbi}
 \alias{rast,DBIConnection-method}
-\title{Read a GeoPackage raster or raster BLOB query from a DBI connection}
+\title{Read a GeoPackage or PostGIS raster layer or raster BLOB query from a DBI
+connection}
 \usage{
-\S4method{rast}{DBIConnection}(x, layer, query)
+\S4method{rast}{DBIConnection}(x, layer, query, mode = 2L, where = NULL)
 }
 \arguments{
 \item{x}{An open \link[DBI:DBIConnection-class]{DBI connection}.}
 
-\item{layer}{The exact name of a registered GeoPackage raster table.}
+\item{layer}{The exact name of a registered GeoPackage raster table, or a
+PostGIS \code{"table"} or \code{"schema.table"} name registered in \code{raster_columns}.}
 
 \item{query}{A single SQL query returning a binary raster BLOB column.}
+
+\item{mode}{A scalar integer, either \code{2L} (default, regular blocking) or
+\code{1L} (one raster per row). Supported only for PostGIS layers.}
+
+\item{where}{\code{NULL} (default) or a single non-empty character string giving
+a SQL filter expression for a PostGIS layer. Double quotes are not
+supported.}
 }
 \value{
-For \code{layer}, a file-backed \code{SpatRaster}. For \code{query}, an in-memory
-\code{SpatRaster} (1 row) or \code{SpatRasterCollection} (multiple rows).
+For \code{layer}, a \code{SpatRaster} (file-backed for GeoPackage, GDAL
+\verb{PG:}-backed for PostGIS). For \code{query}, an in-memory \code{SpatRaster} (1 row)
+or \code{SpatRasterCollection} (multiple rows).
 }
 \description{
 After loading terradbi, call \code{\link[terra:rast]{terra::rast()}} with an open DBI connection and
-exactly one of \code{layer} or \code{query}. With \code{layer}, \code{x} must be an open RSQLite
-connection to a file-backed GeoPackage and \code{layer} the exact name of a
+exactly one of \code{layer} or \code{query}. With \code{layer}, \code{x} may be an open RSQLite
+connection to a file-backed GeoPackage or an open PostGIS connection
+(\code{PqConnection}). For GeoPackage, \code{layer} must be the exact name of a
 registered raster table (\code{gpkg_contents} and \code{gpkg_tile_matrix_set}); if the
 tile table exists in \code{main}, it must contain at least one tile (zero-tile
 tables from empty or interrupted writes are rejected). GDAL opens the file
@@ -29,6 +40,25 @@ separately and reads committed raster data, so keep the GeoPackage file
 available while using the returned raster.
 }
 \details{
+For PostGIS connections, \code{layer} is \code{"table"} or \code{"schema.table"} and must
+be registered in \code{raster_columns}. \code{terradbi} builds a GDAL \verb{PG:} DSN from
+\code{DBI::dbGetInfo()} (\code{dbname}, and optional \code{host}, \code{port}, \code{username}/\code{user},
+and schema) and opens it with \code{\link[terra:rast]{terra::rast()}}. \code{mode = 2L} (the default)
+reads the raster using regular blocking; \code{mode = 1L} reads one raster per
+row when the table was loaded with \code{raster2pgsql -t} style one-row rasters.
+\code{where} optionally supplies a SQL filter expression. \code{mode} and \code{where} are
+supported only for PostGIS layers; when \code{query} is supplied, \code{mode} must be
+\code{2L} and \code{where} must be \code{NULL}.
+
+\code{DBI::dbGetInfo()} does not expose passwords, so GDAL obtains PostGIS
+credentials from \code{PGPASSWORD}, \verb{~/.pgpass}, or \code{pg_service.conf}; if those
+are unavailable, use \code{query = ...} with \code{ST_AsGDALRaster()} to read raster
+bytes as a BLOB instead. In the GDAL \verb{PG:} DSN parser, double quotes in
+\code{where} are converted to single quotes, so \code{where} expressions containing
+\verb{"} are rejected; use single-quoted SQL literals instead (single quotes,
+including \code{''}, are escaped and preserved). Other DSN values cannot contain
+a literal single quote and reject it with an actionable error.
+
 With \code{query}, the SQL statement must return at least one row with a single
 candidate binary BLOB column (a \code{blob} column or a list column of \code{raw}
 elements with optional \code{NULL}s) containing GDAL-readable raster bytes (such

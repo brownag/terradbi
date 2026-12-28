@@ -22,6 +22,7 @@ local({
     mock_conn <- methods::new("TerradbiMockConnection")
     sample_rast <- terra::rast(nrows = 2L, ncols = 2L, xmin = 0, xmax = 2,
         ymin = 0, ymax = 2, crs = "EPSG:4326", vals = 1:4)
+    sample_vec <- terra::vect("POINT (1 2)", crs = "EPSG:4326")
 
     # vect() early argument and connection validation (no RSQLite required)
     expect_error_match(terra::vect(mock_conn),
@@ -73,6 +74,45 @@ local({
         "Supply a single GeoPackage raster table name in 'layer'")
     expect_error_match(terra::rast(mock_conn, layer = "r"),
         "Use an open RSQLite connection to a file-backed GeoPackage")
+
+    # PostGIS raster mode/where argument validation
+    for (bad_mode in list("2", 3L, 0L, 1.5, TRUE)) {
+        expect_error_match(terra::rast(mock_conn, layer = "r",
+            mode = bad_mode), "Supply 1L or 2L in 'mode'")
+    }
+    expect_error_match(terra::rast(mock_conn, layer = "r", mode = 1L),
+        "Use mode = 2L for non-PostGIS raster layers")
+    expect_error_match(terra::rast(mock_conn, layer = "r", where = "x = 1"),
+        "where.*PostGIS")
+    expect_error_match(terra::rast(mock_conn, query = "SELECT 1", mode = 1L),
+        "Use mode = 2L and where = NULL with 'query'")
+    expect_error_match(terra::rast(mock_conn, query = "SELECT 1",
+        where = "x = 1"),
+        "Use mode = 2L and where = NULL with 'query'")
+    expect_error_match(terra::rast(mock_conn, query = "SELECT 1", mode = "2"),
+        "Supply 1L or 2L in 'mode'")
+
+    # writeVector() append/spatial_index argument validation
+    for (arg in c("overwrite", "append", "spatial_index")) {
+        for (bad in list(NA, c(TRUE, FALSE), "TRUE", 1L, NULL)) {
+            args <- list(x = sample_vec, filename = mock_conn, layer = "pts")
+            args[arg] <- list(bad)
+            expect_error_match(do.call(terra::writeVector, args),
+                paste0("Supply TRUE or FALSE for '", arg, "'"))
+        }
+    }
+    expect_error_match(
+        terra::writeVector(sample_vec, mock_conn, layer = "pts",
+            overwrite = TRUE, append = TRUE),
+        "Cannot set both 'overwrite = TRUE' and 'append = TRUE'")
+    expect_error_match(
+        terra::writeVector(sample_vec, mock_conn, layer = "pts",
+            append = TRUE),
+        "append = TRUE is only supported for PostGIS connections")
+    expect_error_match(
+        terra::writeVector(sample_vec, mock_conn, layer = "pts",
+            append = TRUE, spatial_index = FALSE),
+        "append = TRUE is only supported for PostGIS connections")
 
     # writeRaster() early argument and connection validation
     for (bad_layer in list("", NA_character_, c("a", "b"), 1L, NULL,

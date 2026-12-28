@@ -4,8 +4,11 @@ terradbi connects terra's spatial API to open DBI connections. It reads
 vectors from SQL queries returning Well-Known Binary (raw or hex-encoded
 WKB/EWKB) geometries or named layers on GeoPackage (`RSQLite`), DuckDB
 (`spatial`), and PostGIS (`RPostgres`) connections, writes named vector layers
-to GeoPackage or DuckDB connections, reads or appends named GeoPackage raster
-tables, and writes or reads query-backed raster BLOBs.
+to GeoPackage, DuckDB, or PostGIS connections (including transactional PostGIS
+append), reads named GeoPackage or PostGIS raster tables, appends named
+GeoPackage raster tables, and writes or reads query-backed raster BLOBs.
+Driver-agnostic database helpers are shared internally across backends; no
+additional API is exported for them.
 
 ## Read vectors from raw or hex-encoded WKB/EWKB queries
 
@@ -59,12 +62,30 @@ local({
   `ST_AsEWKB()`, and defaults `crs` to `"EPSG:<srid>"` when `srid > 0`. Use
   `geom` to select among multiple geometry/geography columns.
 
-`terra::writeVector(x, conn, layer = ..., overwrite = FALSE)` writes a
-`SpatVector` to an existing, file-backed GeoPackage over an open `RSQLite`
-connection or to an open `duckdb` connection (staging WKB geometries via
-`DBI::dbWriteTable()` and materializing the target table with
-`ST_GeomFromWKB()`), and invisibly returns the written layer read back as a
-`SpatVector`.
+`terra::writeVector(x, conn, layer = ..., overwrite = FALSE, append = FALSE,
+spatial_index = TRUE)` writes a `SpatVector` to an existing, file-backed
+GeoPackage over an open `RSQLite` connection, an open `duckdb` connection, or
+an open PostGIS connection (`PqConnection`), and invisibly returns the written
+layer read back as a `SpatVector`.
+
+For **PostGIS**, `writeVector()` stages WKB geometries and attributes in a
+`pg_temp` temporary table via `DBI::dbWriteTable(..., temporary = TRUE)`
+inside `DBI::dbWithTransaction()`, then creates the table with
+`CREATE TABLE ... AS SELECT` using `ST_SetSRID(ST_GeomFromWKB(...), srid)`.
+The SRID comes from the input CRS and defaults to `0` when no EPSG code is
+known. By default (`overwrite = FALSE`) an existing table is rejected;
+`overwrite = TRUE` drops and recreates it transactionally. `append = TRUE`
+inserts rows into an existing table using its registered geometry or geography
+column (or creates the table if it does not exist), works only for PostGIS, and
+cannot be combined with `overwrite = TRUE`. A GiST index on the geometry column
+is created when creating or replacing a table if `spatial_index = TRUE`
+(default), and is not created on append. If a write fails, the transaction
+rolls back and the temporary staging table is dropped.
+
+For **GeoPackage** and **DuckDB**, `writeVector()` continues to reject
+`append = TRUE`. DuckDB stages WKB geometries via `DBI::dbWriteTable()` and
+materializes the target table with `ST_GeomFromWKB()`; GeoPackage writes
+through GDAL.
 
 ```r
 library(terradbi)
@@ -101,6 +122,32 @@ layer. Like `writeRaster()`, `writeVector()` writes via GDAL outside DBI
 transactions (finish open DBI transactions beforehand) and serializes
 concurrent `terradbi` writes on the same file with the `<path>.terradbi.lock`
 advisory directory lock (5-second timeout).
+
+## Read PostGIS raster layers
+
+`terra::rast(conn, layer = ..., mode = 2L, where = NULL)` reads a PostGIS
+raster table registered in `raster_columns` through a GDAL `PG:` handoff.
+`layer` is `"table"` or `"schema.table"`; `mode = 2L` (the default) uses
+regular blocking, while `mode = 1L` reads one raster per row. `where` is an
+optional SQL filter expression.
+
+```r
+# Requires an open RPostgres connection with PostGIS raster credentials
+# available to GDAL via PGPASSWORD, ~/.pgpass, or pg_service.conf.
+r <- terra::rast(conn, layer = "public.elev", mode = 2L,
+    where = "band = 1 AND label = 'O''Brien'")
+```
+
+`DBI::dbGetInfo()` does not expose the connection password, so GDAL looks for
+credentials in `PGPASSWORD`, `~/.pgpass`, or `pg_service.conf`. If you cannot
+provide credentials that way, use `terra::rast(conn, query = ...)` with
+`ST_AsGDALRaster()` to return raster bytes as a BLOB instead.
+
+GDAL's `PG:` DSN parser converts double quotes to single quotes, so `where`
+expressions containing `"` are rejected; use single-quoted SQL literals
+instead. Single quotes in `where` (including SQL `''`) are escaped and
+preserved. `mode` and `where` apply only to PostGIS layers; with `query` they
+must remain `mode = 2L` and `where = NULL`.
 
 ## Append and read back a GeoPackage raster
 

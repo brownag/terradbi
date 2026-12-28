@@ -1,3 +1,18 @@
+# terradbi (development version)
+
+* Extended `terra::rast(conn, layer = ..., mode = 2L, where = NULL)` to read
+  PostGIS raster tables through a GDAL `PG:` handoff, including `"schema.table"`
+  addressing, `mode = 1L`/`2L`, and SQL `where` filters. GDAL gets credentials
+  from `PGPASSWORD`, `~/.pgpass`, or `pg_service.conf` (not `dbGetInfo()`), and
+  `where` rejects double quotes because GDAL maps them to single quotes; use
+  `query = ...` with `ST_AsGDALRaster()` as a fallback.
+* Extended `terra::writeVector()` for `DBIConnection` to write, replace, and
+  append (`append = TRUE`) PostGIS tables transactionally using `pg_temp` WKB
+  staging, `ST_SetSRID(ST_GeomFromWKB(...), srid)`, optional GiST indexing
+  (`spatial_index = TRUE`), and read-back verification.
+* Centralized shared internal DBI driver helpers across PostGIS, DuckDB, and
+  GeoPackage paths without changing the public API.
+
 # terradbi 0.2.0
 
 * Extended `terra::vect(conn, layer = ...)` to support named feature layers on

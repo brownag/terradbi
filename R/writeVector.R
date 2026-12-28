@@ -1,12 +1,14 @@
 #' Append or replace a named vector layer through a DBI connection
 #'
 #' After loading terradbi, call [terra::writeVector()] with a `SpatVector` and
-#' either an open RSQLite connection to an existing, file-backed GeoPackage or
-#' an open DuckDB connection with the `spatial` extension available. By default
-#' (`overwrite = FALSE`), the method creates a new feature layer and rejects
-#' collisions (including GeoPackage names that differ from an existing SQLite
-#' object only in ASCII letter case). When `overwrite = TRUE`, it replaces the
-#' named layer while preserving all other layers in the database.
+#' an open RSQLite connection to an existing, file-backed GeoPackage, an open
+#' DuckDB connection with the `spatial` extension available, or an open PostGIS
+#' connection (`PqConnection`). By default (`overwrite = FALSE`), the method
+#' creates a new feature layer and rejects collisions (including GeoPackage
+#' names that differ from an existing SQLite object only in ASCII letter case,
+#' or an existing PostGIS table). When `overwrite = TRUE`, it replaces the
+#' named layer while preserving all other layers in the database. For PostGIS,
+#' `append = TRUE` appends rows to an existing table (or creates it if absent).
 #'
 #' For GeoPackage (`RSQLite`) connections, GDAL writes through a separate file
 #' connection. The write does not participate in DBI transactions and cannot be
@@ -28,19 +30,45 @@
 #' For DuckDB connections, `terradbi` loads the `spatial` extension, stages
 #' WKB geometries and attributes into a temporary table via
 #' [DBI::dbWriteTable()], materializes the target table using
-#' `ST_GeomFromWKB()`, and drops the temporary staging table on exit.
+#' `ST_GeomFromWKB()`, and drops the temporary staging table on exit. DuckDB
+#' and GeoPackage connections do not support `append = TRUE`.
+#'
+#' For PostGIS connections, `terradbi` validates the connection and layer name,
+#' stages WKB geometries (as a raw list column) and attributes in a `pg_temp`
+#' temporary table via [DBI::dbWriteTable()], and executes the insert or table
+#' creation inside [DBI::dbWithTransaction()]. Geometries are converted with
+#' `ST_SetSRID(ST_GeomFromWKB(...), srid)`, where `srid` is extracted from the
+#' input CRS and defaults to `0` when no EPSG code is known. Creating a table
+#' uses `CREATE TABLE ... AS SELECT`, choosing a collision-free geometry column
+#' name (`geom`, with a numeric suffix when an attribute already uses that
+#' name). `overwrite = TRUE` drops an existing target table inside the same
+#' transaction before creating it; a failed write rolls back and drops the
+#' staging table. With `append = TRUE` on an existing table, rows are inserted
+#' into the table's registered PostGIS geometry/geography column, and an input
+#' attribute with that same name is rejected. A GiST index on the geometry
+#' column is created only on create/replace paths and only when
+#' `spatial_index = TRUE`; no index is created by an append. The method
+#' invisibly returns the written layer read back with [terra::vect()].
 #'
 #' @param x A `SpatVector` to write.
-#' @param filename An open [DBI connection][DBI::DBIConnection-class] (either
-#'   an RSQLite GeoPackage connection or a DuckDB connection).
+#' @param filename An open [DBI connection][DBI::DBIConnection-class] (an
+#'   RSQLite GeoPackage connection, a DuckDB connection, or a PostGIS
+#'   connection).
 #' @param layer The target feature layer name. For GeoPackage connections, start
 #'   with an ASCII letter and use only ASCII letters, digits, and underscores
-#'   (avoiding the `sqlite_` prefix in any letter case). For DuckDB connections,
-#'   supply `"table"` or `"schema.table"`.
+#'   (avoiding the `sqlite_` prefix in any letter case). For DuckDB and PostGIS
+#'   connections, supply `"table"` or `"schema.table"`.
 #' @param overwrite Logical flag (`FALSE` by default). When `FALSE`, existing
 #'   layers (and existing SQLite objects matching `layer` case-insensitively on
 #'   GeoPackage) are rejected. When `TRUE`, replaces the named layer while
-#'   preserving other layers.
+#'   preserving other layers. Cannot be combined with `append = TRUE`.
+#' @param append Logical flag (`FALSE` by default). When `TRUE`, appends rows
+#'   to an existing PostGIS table (or creates the table if it does not exist),
+#'   reusing the table's registered geometry column. Supported only for PostGIS
+#'   connections; DuckDB and GeoPackage reject `append = TRUE`.
+#' @param spatial_index Logical flag (`TRUE` by default). For PostGIS, create a
+#'   GiST index on the geometry column when creating or replacing a table.
+#'   Ignored on append and for other backends.
 #'
 #' @returns Invisibly, a `SpatVector` read back from the written layer.
 #' @name writeVector-dbi

@@ -133,16 +133,37 @@
     terra::sprc(rasters)
 }
 
-#' Read a GeoPackage raster or raster BLOB query from a DBI connection
+#' Read a GeoPackage or PostGIS raster layer or raster BLOB query from a DBI
+#' connection
 #'
 #' After loading terradbi, call [terra::rast()] with an open DBI connection and
-#' exactly one of `layer` or `query`. With `layer`, `x` must be an open RSQLite
-#' connection to a file-backed GeoPackage and `layer` the exact name of a
+#' exactly one of `layer` or `query`. With `layer`, `x` may be an open RSQLite
+#' connection to a file-backed GeoPackage or an open PostGIS connection
+#' (`PqConnection`). For GeoPackage, `layer` must be the exact name of a
 #' registered raster table (`gpkg_contents` and `gpkg_tile_matrix_set`); if the
 #' tile table exists in `main`, it must contain at least one tile (zero-tile
 #' tables from empty or interrupted writes are rejected). GDAL opens the file
 #' separately and reads committed raster data, so keep the GeoPackage file
 #' available while using the returned raster.
+#'
+#' For PostGIS connections, `layer` is `"table"` or `"schema.table"` and must
+#' be registered in `raster_columns`. `terradbi` builds a GDAL `PG:` DSN from
+#' `DBI::dbGetInfo()` (`dbname`, and optional `host`, `port`, `username`/`user`,
+#' and schema) and opens it with [terra::rast()]. `mode = 2L` (the default)
+#' reads the raster using regular blocking; `mode = 1L` reads one raster per
+#' row when the table was loaded with `raster2pgsql -t` style one-row rasters.
+#' `where` optionally supplies a SQL filter expression. `mode` and `where` are
+#' supported only for PostGIS layers; when `query` is supplied, `mode` must be
+#' `2L` and `where` must be `NULL`.
+#'
+#' `DBI::dbGetInfo()` does not expose passwords, so GDAL obtains PostGIS
+#' credentials from `PGPASSWORD`, `~/.pgpass`, or `pg_service.conf`; if those
+#' are unavailable, use `query = ...` with `ST_AsGDALRaster()` to read raster
+#' bytes as a BLOB instead. In the GDAL `PG:` DSN parser, double quotes in
+#' `where` are converted to single quotes, so `where` expressions containing
+#' `"` are rejected; use single-quoted SQL literals instead (single quotes,
+#' including `''`, are escaped and preserved). Other DSN values cannot contain
+#' a literal single quote and reject it with an actionable error.
 #'
 #' With `query`, the SQL statement must return at least one row with a single
 #' candidate binary BLOB column (a `blob` column or a list column of `raw`
@@ -153,11 +174,18 @@
 #' remains open and is owned by the caller.
 #'
 #' @param x An open [DBI connection][DBI::DBIConnection-class].
-#' @param layer The exact name of a registered GeoPackage raster table.
+#' @param layer The exact name of a registered GeoPackage raster table, or a
+#'   PostGIS `"table"` or `"schema.table"` name registered in `raster_columns`.
 #' @param query A single SQL query returning a binary raster BLOB column.
+#' @param mode A scalar integer, either `2L` (default, regular blocking) or
+#'   `1L` (one raster per row). Supported only for PostGIS layers.
+#' @param where `NULL` (default) or a single non-empty character string giving
+#'   a SQL filter expression for a PostGIS layer. Double quotes are not
+#'   supported.
 #'
-#' @returns For `layer`, a file-backed `SpatRaster`. For `query`, an in-memory
-#'   `SpatRaster` (1 row) or `SpatRasterCollection` (multiple rows).
+#' @returns For `layer`, a `SpatRaster` (file-backed for GeoPackage, GDAL
+#'   `PG:`-backed for PostGIS). For `query`, an in-memory `SpatRaster` (1 row)
+#'   or `SpatRasterCollection` (multiple rows).
 #' @name rast-dbi
 #' @aliases rast,DBIConnection-method
 #' @importFrom terra rast

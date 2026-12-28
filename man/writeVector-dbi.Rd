@@ -5,35 +5,54 @@
 \alias{writeVector,SpatVector,DBIConnection-method}
 \title{Append or replace a named vector layer through a DBI connection}
 \usage{
-\S4method{writeVector}{SpatVector,DBIConnection}(x, filename, layer, overwrite = FALSE)
+\S4method{writeVector}{SpatVector,DBIConnection}(
+  x,
+  filename,
+  layer,
+  overwrite = FALSE,
+  append = FALSE,
+  spatial_index = TRUE
+)
 }
 \arguments{
 \item{x}{A \code{SpatVector} to write.}
 
-\item{filename}{An open \link[DBI:DBIConnection-class]{DBI connection} (either
-an RSQLite GeoPackage connection or a DuckDB connection).}
+\item{filename}{An open \link[DBI:DBIConnection-class]{DBI connection} (an
+RSQLite GeoPackage connection, a DuckDB connection, or a PostGIS
+connection).}
 
 \item{layer}{The target feature layer name. For GeoPackage connections, start
 with an ASCII letter and use only ASCII letters, digits, and underscores
-(avoiding the \code{sqlite_} prefix in any letter case). For DuckDB connections,
-supply \code{"table"} or \code{"schema.table"}.}
+(avoiding the \code{sqlite_} prefix in any letter case). For DuckDB and PostGIS
+connections, supply \code{"table"} or \code{"schema.table"}.}
 
 \item{overwrite}{Logical flag (\code{FALSE} by default). When \code{FALSE}, existing
 layers (and existing SQLite objects matching \code{layer} case-insensitively on
 GeoPackage) are rejected. When \code{TRUE}, replaces the named layer while
-preserving other layers.}
+preserving other layers. Cannot be combined with \code{append = TRUE}.}
+
+\item{append}{Logical flag (\code{FALSE} by default). When \code{TRUE}, appends rows
+to an existing PostGIS table (or creates the table if it does not exist),
+reusing the table's registered geometry column. Supported only for PostGIS
+connections; DuckDB and GeoPackage reject \code{append = TRUE}.}
+
+\item{spatial_index}{Logical flag (\code{TRUE} by default). For PostGIS, create a
+GiST index on the geometry column when creating or replacing a table.
+Ignored on append and for other backends.}
 }
 \value{
 Invisibly, a \code{SpatVector} read back from the written layer.
 }
 \description{
 After loading terradbi, call \code{\link[terra:writeVector]{terra::writeVector()}} with a \code{SpatVector} and
-either an open RSQLite connection to an existing, file-backed GeoPackage or
-an open DuckDB connection with the \code{spatial} extension available. By default
-(\code{overwrite = FALSE}), the method creates a new feature layer and rejects
-collisions (including GeoPackage names that differ from an existing SQLite
-object only in ASCII letter case). When \code{overwrite = TRUE}, it replaces the
-named layer while preserving all other layers in the database.
+an open RSQLite connection to an existing, file-backed GeoPackage, an open
+DuckDB connection with the \code{spatial} extension available, or an open PostGIS
+connection (\code{PqConnection}). By default (\code{overwrite = FALSE}), the method
+creates a new feature layer and rejects collisions (including GeoPackage
+names that differ from an existing SQLite object only in ASCII letter case,
+or an existing PostGIS table). When \code{overwrite = TRUE}, it replaces the
+named layer while preserving all other layers in the database. For PostGIS,
+\code{append = TRUE} appends rows to an existing table (or creates it if absent).
 }
 \details{
 For GeoPackage (\code{RSQLite}) connections, GDAL writes through a separate file
@@ -56,5 +75,23 @@ errors if they hold a SQLite write lock.
 For DuckDB connections, \code{terradbi} loads the \code{spatial} extension, stages
 WKB geometries and attributes into a temporary table via
 \code{\link[DBI:dbWriteTable]{DBI::dbWriteTable()}}, materializes the target table using
-\code{ST_GeomFromWKB()}, and drops the temporary staging table on exit.
+\code{ST_GeomFromWKB()}, and drops the temporary staging table on exit. DuckDB
+and GeoPackage connections do not support \code{append = TRUE}.
+
+For PostGIS connections, \code{terradbi} validates the connection and layer name,
+stages WKB geometries (as a raw list column) and attributes in a \code{pg_temp}
+temporary table via \code{\link[DBI:dbWriteTable]{DBI::dbWriteTable()}}, and executes the insert or table
+creation inside \code{\link[DBI:dbWithTransaction]{DBI::dbWithTransaction()}}. Geometries are converted with
+\code{ST_SetSRID(ST_GeomFromWKB(...), srid)}, where \code{srid} is extracted from the
+input CRS and defaults to \code{0} when no EPSG code is known. Creating a table
+uses \verb{CREATE TABLE ... AS SELECT}, choosing a collision-free geometry column
+name (\code{geom}, with a numeric suffix when an attribute already uses that
+name). \code{overwrite = TRUE} drops an existing target table inside the same
+transaction before creating it; a failed write rolls back and drops the
+staging table. With \code{append = TRUE} on an existing table, rows are inserted
+into the table's registered PostGIS geometry/geography column, and an input
+attribute with that same name is rejected. A GiST index on the geometry
+column is created only on create/replace paths and only when
+\code{spatial_index = TRUE}; no index is created by an append. The method
+invisibly returns the written layer read back with \code{\link[terra:vect]{terra::vect()}}.
 }
