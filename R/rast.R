@@ -84,7 +84,9 @@
         stop(location, "expected a nonempty raw raster BLOB.", call. = FALSE)
     }
     tryCatch({
-        if (methods::hasMethod(terra::rast, "raw")) {
+        raw_method <- methods::selectMethod(terra::rast, "raw",
+            optional = TRUE, useInherited = FALSE)
+        if (!is.null(raw_method)) {
             raster <- terra::rast(value)
             if (!all(terra::inMemory(raster))) {
                 raster <- terra::toMemory(raster)
