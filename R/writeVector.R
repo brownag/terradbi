@@ -48,13 +48,35 @@
 #' @importFrom terra writeVector
 #' @export
 setMethod("writeVector", signature(x = "SpatVector", filename = "DBIConnection"),
-    function(x, filename, layer, overwrite = FALSE) {
-        if (.dbi_backend(filename) == "duckdb") {
+    function(x, filename, layer, overwrite = FALSE, append = FALSE,
+             spatial_index = TRUE) {
+        .assert_single_logical(overwrite, "overwrite")
+        .assert_single_logical(append, "append")
+        .assert_single_logical(spatial_index, "spatial_index")
+        if (overwrite && append) {
+            stop("Cannot set both 'overwrite = TRUE' and 'append = TRUE'.",
+                call. = FALSE)
+        }
+        backend <- .dbi_backend(filename)
+        if (append && backend != "postgis") {
+            stop("append = TRUE is only supported for PostGIS connections.",
+                call. = FALSE)
+        }
+        if (backend == "duckdb") {
             if (missing(layer)) {
                 stop("Supply a single layer name as 'table' or 'schema.table'.",
                     call. = FALSE)
             }
             return(.write_vector_duckdb(x, filename, layer, overwrite))
+        }
+        if (backend == "postgis") {
+            if (missing(layer)) {
+                stop("Supply a single layer name as 'table' or 'schema.table'.",
+                    call. = FALSE)
+            }
+            return(.write_vector_postgis(x, filename, layer,
+                overwrite = overwrite, append = append,
+                spatial_index = spatial_index))
         }
         if (missing(layer) || !is.character(layer) || length(layer) != 1L ||
             is.na(layer) || !grepl("\\A[A-Za-z][A-Za-z0-9_]*\\z", layer,
@@ -64,7 +86,6 @@ setMethod("writeVector", signature(x = "SpatVector", filename = "DBIConnection")
                 "use only ASCII letters, digits and underscores, and avoid ",
                 "the reserved 'sqlite_' prefix.", call. = FALSE)
         }
-        .assert_single_logical(overwrite, "overwrite")
         source_error <- "Use an open RSQLite connection to an existing file-backed GeoPackage."
         path <- .geopackage_main_path(filename, source_error)
         colon_path <- path
