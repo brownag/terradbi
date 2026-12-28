@@ -22,7 +22,20 @@
     invisible(NULL)
 }
 
-.rast_from_layer <- function(x, layer) {
+.rast_from_layer <- function(x, layer, mode = 2L, where = NULL) {
+    if (.dbi_backend(x) == "postgis") {
+        return(.rast_from_postgis(x, layer, mode = mode, where = where))
+    }
+    mode <- .validate_postgis_raster_mode(mode)
+    if (!identical(mode, 2L)) {
+        stop("Use mode = 2L for non-PostGIS raster layers; alternative ",
+            "'mode' values are supported only for PostGIS raster layers.",
+            call. = FALSE)
+    }
+    if (!is.null(where)) {
+        stop("'where' is supported only for PostGIS raster layers.",
+            call. = FALSE)
+    }
     if (!is.character(layer) || length(layer) != 1L ||
         is.na(layer) || !nzchar(layer)) {
         stop("Supply a single GeoPackage raster table name in 'layer'.",
@@ -150,7 +163,7 @@
 #' @importFrom terra rast
 #' @export
 setMethod("rast", signature(x = "DBIConnection"),
-    function(x, layer, query) {
+    function(x, layer, query, mode = 2L, where = NULL) {
         if (missing(layer) && missing(query)) {
             stop("Supply a single GeoPackage raster table name in 'layer' ",
                 "or a SQL statement in 'query'.", call. = FALSE)
@@ -159,8 +172,14 @@ setMethod("rast", signature(x = "DBIConnection"),
             stop("Supply exactly one of 'layer' or 'query'.", call. = FALSE)
         }
         if (!missing(query)) {
+            mode <- .validate_postgis_raster_mode(mode)
+            if (!identical(mode, 2L) || !is.null(where)) {
+                stop("Use mode = 2L and where = NULL with 'query'; 'mode' ",
+                    "and 'where' are supported only with a PostGIS raster ",
+                    "'layer'.", call. = FALSE)
+            }
             return(.rast_from_query(x, query))
         }
-        .rast_from_layer(x, layer)
+        .rast_from_layer(x, layer, mode = mode, where = where)
     }
 )
