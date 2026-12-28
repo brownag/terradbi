@@ -31,6 +31,24 @@ R CMD INSTALL -l "$lib" .
 R_LIBS="$lib" Rscript --vanilla tests/validation-branches.R
 ```
 
+### Run the live PostGIS checks
+
+These opt-in checks need Docker, Bash, `timeout`, and a terra build with the
+GDAL `PostGISRaster` driver. From the package root, install terradbi and
+RPostgres into an isolated library and run:
+
+```sh
+lib="$(mktemp -d)"
+R_LIBS="$lib" Rscript --vanilla -e 'install.packages("RPostgres", lib = Sys.getenv("R_LIBS"), repos = "https://cloud.r-project.org")'
+R CMD INSTALL -l "$lib" .
+R_LIBS="$lib" bash tools/run-postgis-live.sh
+```
+
+The runner uses a pinned PostGIS image, a dynamic loopback port, and synthetic
+credentials. It prints the component versions and assertion results and
+removes its container and anonymous volume on exit. The default package
+checks do not run the live harness.
+
 ## Prepare a release
 
 Update `Version` in `DESCRIPTION` and promote the development section in `NEWS.md` to the release version. Commit those changes together, then build and check from a clean Git export of that commit. Confirm `Status: OK` and verify that the expected test scripts ran before integrating the release.
