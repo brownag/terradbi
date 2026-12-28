@@ -38,6 +38,24 @@ main <- function(database, port) {
     stopifnot(terra::same.crs(points, "EPSG:4326"))
     cat("PASS: named vector attributes, coordinates and CRS\n")
 
+    DBI::dbExecute(conn, paste(
+        "INSERT INTO spatial_ref_sys (srid, auth_name, auth_srid, srtext, proj4text)",
+        "SELECT 990001, 'TEST', 990001, srtext, proj4text FROM spatial_ref_sys",
+        "WHERE srid = 32631"
+    ))
+    DBI::dbExecute(conn, paste(
+        "CREATE TABLE fixtures.custom_points",
+        "(id integer PRIMARY KEY, label text, geom geometry(Point, 990001))"
+    ))
+    DBI::dbExecute(conn, paste(
+        "INSERT INTO fixtures.custom_points VALUES",
+        "(1, 'custom', ST_SetSRID(ST_MakePoint(500000, 1000000), 990001))"
+    ))
+    custom <- terra::vect(conn, layer = "fixtures.custom_points")
+    check_points(custom, 1L, "custom", rbind(c(500000, 1000000)))
+    stopifnot(terra::same.crs(custom, "EPSG:32631"))
+    cat("PASS: named vector preserves the custom SRID's catalog CRS\n")
+
     DBI::dbExecute(conn,
         "CREATE TABLE fixtures.dem (rid integer PRIMARY KEY, rast raster)")
     DBI::dbExecute(conn, paste(

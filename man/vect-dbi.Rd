@@ -24,8 +24,11 @@ column to read (other geometry columns are excluded).}
 \item{crs}{The coordinate reference system of the input geometries, as
 accepted by \code{\link[terra:vect]{terra::vect()}}. Required for queries. For a GeoPackage
 named layer, defaults to the GeoPackage CRS definition (or \code{""} if
-undefined). For a PostGIS named layer, defaults to \code{"EPSG:<srid>"} when
-\code{srid > 0} (or \code{""} otherwise). For a DuckDB named layer, defaults to
+undefined). For a PostGIS named layer, defaults to the catalog
+definition (\code{spatial_ref_sys.srtext}) for the selected geometry or
+geography column. If no definition is available, a positive SRID
+defaults to \code{"EPSG:<srid>"}; a missing or nonpositive SRID defaults to
+\code{""}. For a DuckDB named layer, defaults to
 \code{""} (unknown CRS). An explicit value overrides metadata; use \code{""} for an
 unknown CRS.}
 

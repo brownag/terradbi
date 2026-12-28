@@ -33,8 +33,11 @@
 #' @param crs The coordinate reference system of the input geometries, as
 #'   accepted by [terra::vect()]. Required for queries. For a GeoPackage
 #'   named layer, defaults to the GeoPackage CRS definition (or `""` if
-#'   undefined). For a PostGIS named layer, defaults to `"EPSG:<srid>"` when
-#'   `srid > 0` (or `""` otherwise). For a DuckDB named layer, defaults to
+#'   undefined). For a PostGIS named layer, defaults to the catalog
+#'   definition (`spatial_ref_sys.srtext`) for the selected geometry or
+#'   geography column. If no definition is available, a positive SRID
+#'   defaults to `"EPSG:<srid>"`; a missing or nonpositive SRID defaults to
+#'   `""`. For a DuckDB named layer, defaults to
 #'   `""` (unknown CRS). An explicit value overrides metadata; use `""` for an
 #'   unknown CRS.
 #' @param layer The feature layer name for a named-layer read. For GeoPackage

@@ -41,7 +41,17 @@ postgis_layer <- function(conn, layer, geom = NULL) {
     srid <- row$srid[1L]
     crs <- if (!is.null(srid) && length(srid) == 1L && !is.na(srid) &&
         is.numeric(srid) && srid > 0) {
-        paste0("EPSG:", as.integer(srid))
+        srtext <- tryCatch(
+            DBI::dbGetQuery(conn, paste(
+                "SELECT srtext FROM spatial_ref_sys WHERE srid =", as.integer(srid)
+            ))$srtext,
+            error = function(e) NULL
+        )
+        if (length(srtext) == 1L && !is.na(srtext) && nzchar(trimws(srtext))) {
+            srtext
+        } else {
+            paste0("EPSG:", as.integer(srid))
+        }
     } else {
         ""
     }
