@@ -1,4 +1,4 @@
-# terradbi (development version)
+# terradbi 0.3.0
 
 * Extended `terra::rast(conn, layer = ..., mode = 2L, where = NULL)` to read
   PostGIS raster tables through a GDAL `PG:` handoff, including `"schema.table"`
