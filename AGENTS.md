@@ -1,29 +1,24 @@
-# terradbi
-
-`terradbi` is an R companion package for using DBI connections with terra's spatial API.
+# terradbi agent guide
 
 ## Quick start
 
-- Build from the package root: `R CMD build .`
-- Check the source tarball: `R CMD check terradbi_<version>.tar.gz`
-- Regenerate package documentation and namespace after changing roxygen directives: `Rscript -e 'roxygen2::roxygenise()'`
+- Use [CONTRIBUTING.md](CONTRIBUTING.md) for documentation generation, validation commands, and release gates.
+- Use [README.md](README.md) for supported operations and user examples.
 
 ## Find things
 
-- `DESCRIPTION`: package metadata and dependencies.
-- `NAMESPACE`: generated imports, exports, and method registrations.
-- `R/`: R methods and database adapters.
-- [Design baseline](docs/terra-dbi-baseline.md): source proposals and trade-offs for the terra–DBI interface.
+- `R/`: terra method definitions and database adapters. Start at the method-named file and follow its backend dispatch.
+- `R/dbi-helpers.R`: shared connection, layer, CRS, and serialization helpers.
+- `DESCRIPTION`: package metadata and dependency declarations.
+- `NAMESPACE` and `man/`: generated registrations and help.
+- `tests/`: standalone scripts named by feature or backend.
+- `.github/workflows/R-CMD-check.yaml`: CI configuration.
 
 ## Workflows
 
-- Keep implementation commits in this repository. `planning/` is a separate Git repository ignored by the package repository; run planning Git commands with `git -C planning`.
-- Use change-focused commit messages in this repository. Do not reference goal, plan, or wave numbers.
-
-## Infrastructure
-
-- Use terra's public R interfaces at the package boundary. Keep database drivers optional and avoid adding database dependencies to terra.
+- Keep package changes in this repository. `planning/` is a separate Git repository ignored by the package repository; run planning Git commands with `git -C planning`.
+- Use the `plan-wave` and `wave-orchestration` skills for planning and execution.
 
 ## References
 
-- Use the `plan-wave` and `wave-orchestration` skills for planning and execution.
+- [Design baseline](docs/terra-dbi-baseline.md): source proposals and trade-offs for the terra–DBI interface.
