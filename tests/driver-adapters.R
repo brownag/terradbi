@@ -103,6 +103,9 @@ local({
 
     # PostGIS mock connection tests
     pg_handler <- function(sql) {
+        if (grepl("FROM pg_catalog.pg_extension", sql, fixed = TRUE)) {
+            return(data.frame(schema = character()))
+        }
         if (grepl("FROM geometry_columns", sql, fixed = TRUE)) {
             if (grepl("f_table_schema = current_schema\\(\\) AND f_table_name = 'pts'", sql)) {
                 return(data.frame(geom = "geom", srid = 4326L, stringsAsFactors = FALSE))

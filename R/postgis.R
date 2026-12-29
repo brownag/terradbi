@@ -77,7 +77,9 @@ postgis_layer <- function(conn, layer, geom = NULL, infer_crs = TRUE) {
         "AND c.relname = 'spatial_ref_sys'",
         "AND pg_catalog.has_schema_privilege(n.oid, 'USAGE')",
         "AND pg_catalog.has_column_privilege(c.oid, id.attnum, 'SELECT')",
-        "AND pg_catalog.has_column_privilege(c.oid, wkt.attnum, 'SELECT')"
+        "AND pg_catalog.has_column_privilege(c.oid, wkt.attnum, 'SELECT')",
+        "AND (pg_catalog.current_setting('row_security') = 'on'",
+        "OR NOT pg_catalog.row_security_active(c.oid))"
     ))
     if (nrow(relation) != 1L) {
         return(fallback)

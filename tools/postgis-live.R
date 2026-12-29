@@ -115,6 +115,23 @@ main <- function(database, port) {
         ))
         check_restricted_reads()
         cat("PASS: schema and column permissions preserve transactions; column grants allow lookup\n")
+
+        DBI::dbExecute(conn, paste(
+            "GRANT SELECT (srtext) ON catalog_only.spatial_ref_sys",
+            "TO terradbi_catalog_reader"
+        ))
+        DBI::dbExecute(conn, paste(
+            "CREATE POLICY readable_crs ON catalog_only.spatial_ref_sys",
+            "FOR SELECT TO terradbi_catalog_reader USING (true)"
+        ))
+        DBI::dbExecute(conn, "ALTER TABLE catalog_only.spatial_ref_sys ENABLE ROW LEVEL SECURITY")
+        DBI::dbExecute(conn, "SET LOCAL ROLE terradbi_catalog_reader")
+        stopifnot(terra::same.crs(terra::vect(conn,
+            layer = "fixtures.custom_points"), "EPSG:32631"))
+        DBI::dbExecute(conn, "RESET ROLE")
+        DBI::dbExecute(conn, "SET LOCAL row_security = off")
+        check_restricted_reads()
+        cat("PASS: row security allows policy-visible CRS and preserves transactions when disabled\n")
     }
     check_catalog()
 
