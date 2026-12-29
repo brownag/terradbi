@@ -134,6 +134,9 @@ local({
                 return(data.frame(geom = character(), srid = integer(),
                     stringsAsFactors = FALSE))
             }
+            if (grepl("FROM pg_catalog.pg_extension", statement, fixed = TRUE)) {
+                return(data.frame(schema = character()))
+            }
             if (is.function(st$readback_fn)) {
                 return(st$readback_fn(statement))
             }
@@ -498,7 +501,8 @@ local({
     stopifnot(
         !vis$visible,
         identical(terra::values(vis$value), terra::values(append_vec)),
-        any(grepl("FROM geometry_columns", pq@state$queries, fixed = TRUE))
+        any(grepl("FROM geometry_columns", pq@state$queries, fixed = TRUE)),
+        sum(grepl("spatial_ref_sys", pq@state$queries, fixed = TRUE)) == 1L
     )
     staging <- pq@state$write_calls[[1L]]$name
     qstaging <- quoted(pq, staging)

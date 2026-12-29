@@ -56,6 +56,68 @@ main <- function(database, port) {
     stopifnot(terra::same.crs(custom, "EPSG:32631"))
     cat("PASS: named vector preserves the custom SRID's catalog CRS\n")
 
+    check_catalog <- function() {
+        DBI::dbBegin(conn)
+        on.exit(DBI::dbRollback(conn))
+        DBI::dbExecute(conn, "CREATE SCHEMA catalog_only")
+        DBI::dbExecute(conn, "ALTER TABLE public.spatial_ref_sys SET SCHEMA catalog_only")
+        DBI::dbExecute(conn, "SET LOCAL search_path = public")
+        stopifnot(is.na(DBI::dbGetQuery(conn,
+            "SELECT to_regclass('spatial_ref_sys')::text")[[1L]]))
+        stopifnot(terra::same.crs(terra::vect(conn,
+            layer = "fixtures.custom_points"), "EPSG:32631"))
+
+        DBI::dbExecute(conn, "CREATE TEMP TABLE spatial_ref_sys (srid integer, srtext text)")
+        DBI::dbExecute(conn, paste(
+            "INSERT INTO pg_temp.spatial_ref_sys",
+            "SELECT 990001, srtext FROM catalog_only.spatial_ref_sys WHERE srid = 4326"
+        ))
+        stopifnot(terra::same.crs(terra::vect(conn,
+            layer = "fixtures.custom_points"), "EPSG:32631"))
+        cat("PASS: catalog CRS survives search-path exclusion and shadowing\n")
+
+        DBI::dbExecute(conn, paste(
+            "UPDATE catalog_only.spatial_ref_sys SET srtext = 'invalid WKT'",
+            "WHERE srid = 4326"
+        ))
+        stopifnot(terra::same.crs(terra::vect(conn,
+            layer = "fixtures.points"), "EPSG:4326"))
+        cat("PASS: malformed catalog text falls back to EPSG\n")
+
+        DBI::dbExecute(conn, "CREATE ROLE terradbi_catalog_reader")
+        DBI::dbExecute(conn, "GRANT USAGE ON SCHEMA fixtures TO terradbi_catalog_reader")
+        DBI::dbExecute(conn, "GRANT SELECT ON ALL TABLES IN SCHEMA fixtures TO terradbi_catalog_reader")
+        DBI::dbExecute(conn, "REVOKE SELECT ON catalog_only.spatial_ref_sys FROM PUBLIC")
+        DBI::dbExecute(conn, paste(
+            "GRANT SELECT (srid, srtext) ON catalog_only.spatial_ref_sys",
+            "TO terradbi_catalog_reader"
+        ))
+        check_restricted_reads <- function() {
+            DBI::dbExecute(conn, "SET LOCAL ROLE terradbi_catalog_reader")
+            inferred <- terra::vect(conn, layer = "fixtures.points")
+            stopifnot(terra::same.crs(inferred, "EPSG:4326"),
+                identical(DBI::dbGetQuery(conn, "SELECT 1")[[1L]], 1L))
+            explicit <- terra::vect(conn, layer = "fixtures.points", crs = "EPSG:3857")
+            stopifnot(terra::same.crs(explicit, "EPSG:3857"),
+                identical(DBI::dbGetQuery(conn, "SELECT 1")[[1L]], 1L))
+            DBI::dbExecute(conn, "RESET ROLE")
+        }
+        check_restricted_reads()
+
+        DBI::dbExecute(conn, "GRANT USAGE ON SCHEMA catalog_only TO terradbi_catalog_reader")
+        DBI::dbExecute(conn, "SET LOCAL ROLE terradbi_catalog_reader")
+        stopifnot(terra::same.crs(terra::vect(conn,
+            layer = "fixtures.custom_points"), "EPSG:32631"))
+        DBI::dbExecute(conn, "RESET ROLE")
+        DBI::dbExecute(conn, paste(
+            "REVOKE SELECT (srtext) ON catalog_only.spatial_ref_sys",
+            "FROM terradbi_catalog_reader"
+        ))
+        check_restricted_reads()
+        cat("PASS: schema and column permissions preserve transactions; column grants allow lookup\n")
+    }
+    check_catalog()
+
     DBI::dbExecute(conn,
         "CREATE TABLE fixtures.dem (rid integer PRIMARY KEY, rast raster)")
     DBI::dbExecute(conn, paste(

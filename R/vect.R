@@ -88,7 +88,8 @@ setMethod("vect", signature(x = "DBIConnection"),
             } else if (backend == "duckdb") {
                 metadata <- duckdb_layer(x, layer, geom = geom)
             } else if (backend == "postgis") {
-                metadata <- postgis_layer(x, layer, geom = geom)
+                metadata <- postgis_layer(x, layer, geom = geom,
+                    infer_crs = missing(crs))
             } else {
                 stop("Unsupported connection class '",
                     paste(class(x), collapse = "/"),

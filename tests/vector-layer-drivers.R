@@ -108,13 +108,19 @@ local({
     point_srid <- 4326L
     point_srtext <- character()
     catalog_queries <- character()
+    catalog_select <- 'SELECT srtext FROM "postgis"."spatial_ref_sys" WHERE srid ='
     pg_handler <- function(sql) {
-        if (startsWith(sql, "SELECT srtext FROM spatial_ref_sys WHERE srid = ")) {
+        if (grepl("FROM pg_catalog.pg_extension", sql, fixed = TRUE)) {
+            catalog_queries <<- c(catalog_queries, "discover catalog")
+            return(data.frame(schema = "postgis"))
+        }
+        if (startsWith(sql, catalog_select)) {
             catalog_queries <<- c(catalog_queries, sql)
-            return(data.frame(srtext = switch(sql,
-                "SELECT srtext FROM spatial_ref_sys WHERE srid = 4326" = point_srtext,
-                "SELECT srtext FROM spatial_ref_sys WHERE srid = 3857" = " \t\n",
-                "SELECT srtext FROM spatial_ref_sys WHERE srid = 990001" = catalog_wkt,
+            return(data.frame(srtext = switch(trimws(substring(sql,
+                nchar(catalog_select) + 1L)),
+                "4326" = point_srtext,
+                "3857" = " \t\n",
+                "990001" = catalog_wkt,
                 stop("Unexpected catalog lookup: ", sql)
             )))
         }
@@ -202,7 +208,7 @@ local({
 
     v_pts <- terra::vect(pq, layer = "pts")
     stopifnot(
-        identical(catalog_queries, "SELECT srtext FROM spatial_ref_sys WHERE srid = 4326"),
+        identical(catalog_queries, c("discover catalog", paste(catalog_select, 4326))),
         inherits(v_pts, "SpatVector"),
         nrow(v_pts) == 2L,
         terra::same.crs(v_pts, "EPSG:4326"),
@@ -224,6 +230,7 @@ local({
     v_override <- terra::vect(pq, layer = "pts", crs = "EPSG:3857")
     v_blank <- terra::vect(pq, layer = "pts", crs = "")
     stopifnot(
+        length(catalog_queries) == 0L,
         terra::same.crs(v_override, "EPSG:3857"),
         identical(terra::crs(v_blank), "")
     )
@@ -239,7 +246,7 @@ local({
     catalog_queries <- character()
     v_multi <- terra::vect(pq, layer = "multi", geom = "g2")
     stopifnot(
-        identical(catalog_queries, "SELECT srtext FROM spatial_ref_sys WHERE srid = 3857"),
+        identical(catalog_queries, c("discover catalog", paste(catalog_select, 3857))),
         nrow(v_multi) == 1L,
         terra::same.crs(v_multi, "EPSG:3857"),
         identical(unname(terra::crds(v_multi)), matrix(c(5, 6), nrow = 1L)),
@@ -248,7 +255,7 @@ local({
     catalog_queries <- character()
     v_geog <- terra::vect(pq, layer = "multi", geom = "geog")
     stopifnot(
-        identical(catalog_queries, "SELECT srtext FROM spatial_ref_sys WHERE srid = 990001"),
+        identical(catalog_queries, c("discover catalog", paste(catalog_select, 990001))),
         terra::same.crs(v_geog, "EPSG:4269"),
         identical(terra::values(v_geog), data.frame(id = 8L, tag = "third"))
     )

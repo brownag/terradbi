@@ -1,4 +1,4 @@
-postgis_layer <- function(conn, layer, geom = NULL) {
+postgis_layer <- function(conn, layer, geom = NULL, infer_crs = TRUE) {
     .validate_open_dbi(conn, "PostGIS")
     parsed <- .parse_layer_name(layer)
 
@@ -39,19 +39,9 @@ postgis_layer <- function(conn, layer, geom = NULL) {
     row <- meta[match(selected_geom, meta$geom), , drop = FALSE]
 
     srid <- row$srid[1L]
-    crs <- if (!is.null(srid) && length(srid) == 1L && !is.na(srid) &&
+    crs <- if (infer_crs && !is.null(srid) && length(srid) == 1L && !is.na(srid) &&
         is.numeric(srid) && srid > 0) {
-        srtext <- tryCatch(
-            DBI::dbGetQuery(conn, paste(
-                "SELECT srtext FROM spatial_ref_sys WHERE srid =", as.integer(srid)
-            ))$srtext,
-            error = function(e) NULL
-        )
-        if (length(srtext) == 1L && !is.na(srtext) && nzchar(trimws(srtext))) {
-            srtext
-        } else {
-            paste0("EPSG:", as.integer(srid))
-        }
+        .postgis_catalog_crs(conn, as.integer(srid))
     } else {
         ""
     }
@@ -67,4 +57,39 @@ postgis_layer <- function(conn, layer, geom = NULL) {
         geom_expr_fn)
 
     list(geom = selected_geom, crs = crs, query = query)
+}
+
+.postgis_catalog_crs <- function(conn, srid) {
+    fallback <- paste0("EPSG:", srid)
+    # Check privileges in the catalogs before reading the extension table:
+    # a failed SELECT would abort a transaction opened by the caller.
+    relation <- DBI::dbGetQuery(conn, paste(
+        "SELECT n.nspname AS schema",
+        "FROM pg_catalog.pg_extension e",
+        "JOIN pg_catalog.pg_depend d ON d.refobjid = e.oid",
+        "JOIN pg_catalog.pg_class c ON c.oid = d.objid",
+        "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace",
+        "JOIN pg_catalog.pg_attribute id ON id.attrelid = c.oid AND id.attname = 'srid'",
+        "JOIN pg_catalog.pg_attribute wkt ON wkt.attrelid = c.oid AND wkt.attname = 'srtext'",
+        "WHERE e.extname = 'postgis' AND d.deptype = 'e'",
+        "AND d.refclassid = 'pg_catalog.pg_extension'::pg_catalog.regclass",
+        "AND d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass",
+        "AND c.relname = 'spatial_ref_sys'",
+        "AND pg_catalog.has_schema_privilege(n.oid, 'USAGE')",
+        "AND pg_catalog.has_column_privilege(c.oid, id.attnum, 'SELECT')",
+        "AND pg_catalog.has_column_privilege(c.oid, wkt.attnum, 'SELECT')"
+    ))
+    if (nrow(relation) != 1L) {
+        return(fallback)
+    }
+    table <- DBI::dbQuoteIdentifier(conn,
+        DBI::Id(schema = relation$schema, table = "spatial_ref_sys"))
+    srtext <- DBI::dbGetQuery(conn, paste("SELECT srtext FROM", table,
+        "WHERE srid =", srid))$srtext
+    if (length(srtext) != 1L || is.na(srtext) || !nzchar(trimws(srtext))) {
+        return(fallback)
+    }
+    probe <- terra::vect()
+    suppressWarnings(terra::crs(probe) <- srtext)
+    if (nzchar(terra::crs(probe))) srtext else fallback
 }
