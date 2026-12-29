@@ -61,7 +61,7 @@ postgis_layer <- function(conn, layer, geom = NULL, infer_crs = TRUE) {
 
 .postgis_catalog_crs <- function(conn, srid) {
     fallback <- paste0("EPSG:", srid)
-    # Check privileges in the catalogs before reading the extension table:
+    # Check privileges and row security before reading the extension table:
     # a failed SELECT would abort a transaction opened by the caller.
     relation <- DBI::dbGetQuery(conn, paste(
         "SELECT n.nspname AS schema",
@@ -78,8 +78,7 @@ postgis_layer <- function(conn, layer, geom = NULL, infer_crs = TRUE) {
         "AND pg_catalog.has_schema_privilege(n.oid, 'USAGE')",
         "AND pg_catalog.has_column_privilege(c.oid, id.attnum, 'SELECT')",
         "AND pg_catalog.has_column_privilege(c.oid, wkt.attnum, 'SELECT')",
-        "AND (pg_catalog.current_setting('row_security') = 'on'",
-        "OR NOT pg_catalog.row_security_active(c.oid))"
+        "AND NOT pg_catalog.row_security_active(c.oid)"
     ))
     if (nrow(relation) != 1L) {
         return(fallback)

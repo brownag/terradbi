@@ -26,7 +26,8 @@ accepted by \code{\link[terra:vect]{terra::vect()}}. Required for queries. For a
 named layer, defaults to the GeoPackage CRS definition (or \code{""} if
 undefined). For a PostGIS named layer, defaults to the catalog
 definition (\code{spatial_ref_sys.srtext}) for the selected geometry or
-geography column. If no definition is available, a positive SRID
+geography column. If the catalog definition is unavailable or cannot be
+parsed, or row-level security applies to the catalog, a positive SRID
 defaults to \code{"EPSG:<srid>"}; a missing or nonpositive SRID defaults to
 \code{""}. For a DuckDB named layer, defaults to
 \code{""} (unknown CRS). An explicit value overrides metadata; use \code{""} for an

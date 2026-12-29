@@ -58,7 +58,9 @@ main <- function(database, port) {
 
     check_catalog <- function() {
         DBI::dbBegin(conn)
-        on.exit(DBI::dbRollback(conn))
+        committed <- FALSE
+        on.exit(if (!committed) DBI::dbRollback(conn))
+        DBI::dbExecute(conn, "SAVEPOINT catalog_fixture")
         DBI::dbExecute(conn, "CREATE SCHEMA catalog_only")
         DBI::dbExecute(conn, "ALTER TABLE public.spatial_ref_sys SET SCHEMA catalog_only")
         DBI::dbExecute(conn, "SET LOCAL search_path = public")
@@ -125,13 +127,35 @@ main <- function(database, port) {
             "FOR SELECT TO terradbi_catalog_reader USING (true)"
         ))
         DBI::dbExecute(conn, "ALTER TABLE catalog_only.spatial_ref_sys ENABLE ROW LEVEL SECURITY")
+        # A valid catalog definition different from the EPSG fallback makes
+        # an accidental lookup observable even under a permissive policy.
+        DBI::dbExecute(conn, paste(
+            "UPDATE catalog_only.spatial_ref_sys SET srtext =",
+            "(SELECT srtext FROM catalog_only.spatial_ref_sys WHERE srid = 990001)",
+            "WHERE srid = 4326"
+        ))
+        DBI::dbExecute(conn, "SET LOCAL row_security = on")
+        check_restricted_reads()
+        DBI::dbExecute(conn, "CREATE TABLE catalog_only.policy_data (allowed boolean)")
+        DBI::dbExecute(conn, paste(
+            "ALTER POLICY readable_crs ON catalog_only.spatial_ref_sys",
+            "USING (EXISTS (SELECT 1 FROM catalog_only.policy_data WHERE allowed))"
+        ))
         DBI::dbExecute(conn, "SET LOCAL ROLE terradbi_catalog_reader")
-        stopifnot(terra::same.crs(terra::vect(conn,
-            layer = "fixtures.custom_points"), "EPSG:32631"))
+        stopifnot(isTRUE(DBI::dbGetQuery(conn, paste(
+            "SELECT row_security_active('catalog_only.spatial_ref_sys')",
+            "AND has_column_privilege('catalog_only.spatial_ref_sys', 'srid', 'SELECT')",
+            "AND has_column_privilege('catalog_only.spatial_ref_sys', 'srtext', 'SELECT')",
+            "AND NOT has_table_privilege('catalog_only.policy_data', 'SELECT')"
+        ))[[1L]]))
         DBI::dbExecute(conn, "RESET ROLE")
+        check_restricted_reads()
         DBI::dbExecute(conn, "SET LOCAL row_security = off")
         check_restricted_reads()
-        cat("PASS: row security allows policy-visible CRS and preserves transactions when disabled\n")
+        DBI::dbExecute(conn, "ROLLBACK TO SAVEPOINT catalog_fixture")
+        DBI::dbCommit(conn)
+        committed <- TRUE
+        cat("PASS: active row security falls back under both settings and the transaction commits\n")
     }
     check_catalog()
 

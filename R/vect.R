@@ -35,7 +35,8 @@
 #'   named layer, defaults to the GeoPackage CRS definition (or `""` if
 #'   undefined). For a PostGIS named layer, defaults to the catalog
 #'   definition (`spatial_ref_sys.srtext`) for the selected geometry or
-#'   geography column. If no definition is available, a positive SRID
+#'   geography column. If the catalog definition is unavailable or cannot be
+#'   parsed, or row-level security applies to the catalog, a positive SRID
 #'   defaults to `"EPSG:<srid>"`; a missing or nonpositive SRID defaults to
 #'   `""`. For a DuckDB named layer, defaults to
 #'   `""` (unknown CRS). An explicit value overrides metadata; use `""` for an
