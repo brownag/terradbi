@@ -33,8 +33,12 @@
 #' @param crs The coordinate reference system of the input geometries, as
 #'   accepted by [terra::vect()]. Required for queries. For a GeoPackage
 #'   named layer, defaults to the GeoPackage CRS definition (or `""` if
-#'   undefined). For a PostGIS named layer, defaults to `"EPSG:<srid>"` when
-#'   `srid > 0` (or `""` otherwise). For a DuckDB named layer, defaults to
+#'   undefined). For a PostGIS named layer, defaults to the catalog
+#'   definition (`spatial_ref_sys.srtext`) for the selected geometry or
+#'   geography column. If the catalog definition is unavailable or cannot be
+#'   parsed, or row-level security applies to the catalog, a positive SRID
+#'   defaults to `"EPSG:<srid>"`; a missing or nonpositive SRID defaults to
+#'   `""`. For a DuckDB named layer, defaults to
 #'   `""` (unknown CRS). An explicit value overrides metadata; use `""` for an
 #'   unknown CRS.
 #' @param layer The feature layer name for a named-layer read. For GeoPackage
@@ -85,7 +89,8 @@ setMethod("vect", signature(x = "DBIConnection"),
             } else if (backend == "duckdb") {
                 metadata <- duckdb_layer(x, layer, geom = geom)
             } else if (backend == "postgis") {
-                metadata <- postgis_layer(x, layer, geom = geom)
+                metadata <- postgis_layer(x, layer, geom = geom,
+                    infer_crs = missing(crs))
             } else {
                 stop("Unsupported connection class '",
                     paste(class(x), collapse = "/"),

@@ -104,10 +104,29 @@ local({
         methods::new(mock_class, state = st)
     }
 
+    catalog_wkt <- terra::crs(terra::vect("POINT (0 0)", crs = "EPSG:4269"))
+    point_srid <- 4326L
+    point_srtext <- character()
+    catalog_queries <- character()
+    catalog_select <- 'SELECT srtext FROM "postgis"."spatial_ref_sys" WHERE srid ='
     pg_handler <- function(sql) {
+        if (grepl("FROM pg_catalog.pg_extension", sql, fixed = TRUE)) {
+            catalog_queries <<- c(catalog_queries, "discover catalog")
+            return(data.frame(schema = "postgis"))
+        }
+        if (startsWith(sql, catalog_select)) {
+            catalog_queries <<- c(catalog_queries, sql)
+            return(data.frame(srtext = switch(trimws(substring(sql,
+                nchar(catalog_select) + 1L)),
+                "4326" = point_srtext,
+                "3857" = " \t\n",
+                "990001" = catalog_wkt,
+                stop("Unexpected catalog lookup: ", sql)
+            )))
+        }
         if (grepl("FROM geometry_columns", sql, fixed = TRUE)) {
             if (grepl("f_table_schema = current_schema\\(\\) AND f_table_name = 'pts'", sql)) {
-                return(data.frame(geom = "geom", srid = 4326L, stringsAsFactors = FALSE))
+                return(data.frame(geom = "geom", srid = point_srid, stringsAsFactors = FALSE))
             }
             if (grepl("f_table_schema = 'analytics' AND f_table_name = 'empty_pts'", sql)) {
                 return(data.frame(geom = "shape", srid = 3857L, stringsAsFactors = FALSE))
@@ -125,6 +144,9 @@ local({
             return(data.frame(geom = character(), srid = integer(), stringsAsFactors = FALSE))
         }
         if (grepl("FROM geography_columns", sql, fixed = TRUE)) {
+            if (grepl("f_table_schema = current_schema\\(\\) AND f_table_name = 'multi'", sql)) {
+                return(data.frame(geom = "geog", srid = 990001L))
+            }
             return(data.frame(geom = character(), srid = integer(), stringsAsFactors = FALSE))
         }
         if (identical(sql, 'SELECT "id", "label", ST_AsEWKB("geom") AS "geom" FROM "pts"')) {
@@ -150,6 +172,12 @@ local({
                 stringsAsFactors = FALSE
             ))
         }
+        if (identical(sql, paste(
+            'SELECT "id", ST_AsEWKB(CAST("geog" AS geometry)) AS "geog", "tag"',
+            'FROM "multi"'
+        ))) {
+            return(data.frame(id = 8L, geog = I(list(point_wkb(5, 6))), tag = "third"))
+        }
         if (identical(sql, 'SELECT "id", ST_AsEWKB("geom") AS "geom" FROM "pts_z"')) {
             return(data.frame(
                 id = 1L,
@@ -172,7 +200,7 @@ local({
         fields = list(
             "public.pts" = c("id", "label", "geom"),
             "analytics.empty_pts" = c("id", "shape"),
-            "public.multi" = c("id", "g1", "g2", "tag"),
+            "public.multi" = c("id", "g1", "g2", "geog", "tag"),
             "public.pts_z" = c("id", "geom"),
             "public.pts_hex" = c("id", "geom")
         )
@@ -180,6 +208,7 @@ local({
 
     v_pts <- terra::vect(pq, layer = "pts")
     stopifnot(
+        identical(catalog_queries, c("discover catalog", paste(catalog_select, 4326))),
         inherits(v_pts, "SpatVector"),
         nrow(v_pts) == 2L,
         terra::same.crs(v_pts, "EPSG:4326"),
@@ -188,12 +217,24 @@ local({
             data.frame(id = 1:2, label = c("alpha", "beta")))
     )
 
+    point_srtext <- NA_character_
+    stopifnot(terra::same.crs(terra::vect(pq, layer = "pts"), "EPSG:4326"))
+    catalog_queries <- character()
+    for (srid in c(NA_integer_, 0L, -1L)) {
+        point_srid <- srid
+        stopifnot(identical(terra::crs(terra::vect(pq, layer = "pts")), ""))
+    }
+    stopifnot(length(catalog_queries) == 0L)
+    point_srid <- 4326L
+    point_srtext <- catalog_wkt
     v_override <- terra::vect(pq, layer = "pts", crs = "EPSG:3857")
     v_blank <- terra::vect(pq, layer = "pts", crs = "")
     stopifnot(
+        length(catalog_queries) == 0L,
         terra::same.crs(v_override, "EPSG:3857"),
         identical(terra::crs(v_blank), "")
     )
+    point_srtext <- character()
 
     v_empty <- terra::vect(pq, layer = "analytics.empty_pts")
     stopifnot(
@@ -202,12 +243,21 @@ local({
         identical(terra::values(v_empty), data.frame(id = integer()))
     )
 
+    catalog_queries <- character()
     v_multi <- terra::vect(pq, layer = "multi", geom = "g2")
     stopifnot(
+        identical(catalog_queries, c("discover catalog", paste(catalog_select, 3857))),
         nrow(v_multi) == 1L,
         terra::same.crs(v_multi, "EPSG:3857"),
         identical(unname(terra::crds(v_multi)), matrix(c(5, 6), nrow = 1L)),
         identical(terra::values(v_multi), data.frame(id = 7L, tag = "second"))
+    )
+    catalog_queries <- character()
+    v_geog <- terra::vect(pq, layer = "multi", geom = "geog")
+    stopifnot(
+        identical(catalog_queries, c("discover catalog", paste(catalog_select, 990001))),
+        terra::same.crs(v_geog, "EPSG:4269"),
+        identical(terra::values(v_geog), data.frame(id = 8L, tag = "third"))
     )
 
     v_z <- terra::vect(pq, layer = "pts_z")

@@ -24,7 +24,7 @@
     attr_names <- names(attrs)
     wkb_col <- .unique_col_name("__terradbi_wkb__", attr_names)
     if (append && exists) {
-        geom_col <- postgis_layer(conn, layer)$geom
+        geom_col <- postgis_layer(conn, layer, infer_crs = FALSE)$geom
         if (geom_col %in% attr_names) {
             stop("Attribute column '", geom_col,
                 "' collides with the existing PostGIS geometry column '",
